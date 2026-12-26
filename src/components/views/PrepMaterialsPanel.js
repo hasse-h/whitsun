@@ -376,7 +376,8 @@ export class PrepMaterialsPanel extends LitElement {
 
     async _call(channel, ...args) {
         if (
-            channel !== 'prep:get' &&
+            channel !== 'prep:get-state' &&
+            channel !== 'prep:list-auto-prep' &&
             channel !== 'prep:apply-preset' &&
             channel !== 'prep:save-preset' &&
             channel !== 'prep:delete-preset' &&

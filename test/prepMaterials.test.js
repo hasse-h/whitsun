@@ -772,8 +772,8 @@ test('initializeNewSession records only enabled sources and labels files per fol
     };
     Module._load = function (request, parent, isMain) {
         const res = origLoad.apply(this, arguments);
-        if (request === 'electron' && res && typeof res === 'object') {
-            return { ...res, BrowserWindow: fakeBrowserWindow };
+        if (request === 'electron') {
+            return { ...(res || {}), BrowserWindow: fakeBrowserWindow };
         }
         return res;
     };
