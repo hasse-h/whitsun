@@ -309,6 +309,7 @@ export class PrepMaterialsPanel extends LitElement {
             const save = this._pendingNotesSave();
             if (save) e.detail.pending.push(save);
             if (this._applyingPreset) e.detail.pending.push(this._applyingPreset);
+            if (this._pendingSourceChanges) e.detail.pending.push(...this._pendingSourceChanges);
         };
     }
 
@@ -376,7 +377,17 @@ export class PrepMaterialsPanel extends LitElement {
         }
     }
 
-    async _call(channel, ...args) {
+    _call(channel, ...args) {
+        const call = this._invoke(channel, ...args);
+        if (channel === 'prep:get-state' || channel === 'prep:list-auto-prep') return call;
+        this._pendingSourceChanges ??= new Set();
+        const pending = this._pendingSourceChanges;
+        pending.add(call);
+        call.finally(() => pending.delete(call));
+        return call;
+    }
+
+    async _invoke(channel, ...args) {
         if (
             channel !== 'prep:get-state' &&
             channel !== 'prep:list-auto-prep' &&

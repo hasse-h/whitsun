@@ -583,3 +583,33 @@ test('PrepMaterialsPanel disabled folder row omits (0/0) and shows enable hint w
 });
 
 
+
+test('PrepMaterialsPanel flush-prep waits for pending source changes', async () => {
+    const { PrepMaterialsPanel } = await import('../src/components/views/PrepMaterialsPanel.js');
+    const original = window.electronAPI;
+    try {
+        for (const channel of ['prep:toggle-source-folder', 'prep:pick-source-folder', 'prep:toggle-file', 'prep:remove-file']) {
+            const panel = new PrepMaterialsPanel();
+            let resolve;
+            window.electronAPI = { invoke: () => new Promise(r => (resolve = r)) };
+            const call = panel._call(channel, 'x', true);
+            const pending = [];
+            panel._onFlushRequest({ detail: { pending } });
+            assert.equal(pending.length, 1, channel);
+            resolve({ success: true, data: null });
+            await Promise.all(pending);
+            await call;
+            const after = [];
+            panel._onFlushRequest({ detail: { pending: after } });
+            assert.equal(after.length, 0);
+        }
+        const panel = new PrepMaterialsPanel();
+        window.electronAPI = { invoke: () => new Promise(() => {}) };
+        panel._call('prep:get-state');
+        const pending = [];
+        panel._onFlushRequest({ detail: { pending } });
+        assert.equal(pending.length, 0, 'read-only refreshes do not hold up starting');
+    } finally {
+        window.electronAPI = original;
+    }
+});
