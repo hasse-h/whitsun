@@ -143,6 +143,45 @@ export class MainView extends LitElement {
             }
         }
 
+        .mode-switcher {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .mode-btn {
+            flex: 1;
+            padding: 8px 12px;
+            border-radius: 6px;
+            border: 1px solid var(--border);
+            background: var(--bg-surface);
+            color: var(--text-secondary);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            text-align: left;
+            transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+        }
+
+        .mode-btn:hover {
+            background: var(--bg-hover);
+            color: var(--text-primary);
+        }
+
+        .mode-btn.active {
+            border-color: var(--border-strong);
+            background: var(--bg-elevated);
+            color: var(--text-primary);
+        }
+
+        .mode-btn-sub {
+            display: block;
+            font-size: 11px;
+            font-weight: 400;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
         .start-error {
             margin-top: 8px;
             color: var(--error-color);
@@ -164,6 +203,8 @@ export class MainView extends LitElement {
         onStart: { type: Function },
         isInitializing: { type: Boolean },
         startError: { type: String },
+        selectedProfile: { type: String },
+        onProfileChange: { type: Function },
         onOpenAiSettings: { type: Function },
         _vertex: { state: true },
     };
@@ -172,6 +213,8 @@ export class MainView extends LitElement {
         super();
         this.onStart = () => {};
         this.isInitializing = false;
+        this.selectedProfile = 'discussant';
+        this.onProfileChange = () => {};
         this.onOpenAiSettings = () => {};
         this._vertex = { project: '', location: 'global', model: 'gemini-transcribe-live-1 → gemini-helium' };
         this.boundKeydownHandler = this._handleKeydown.bind(this);
@@ -279,9 +322,35 @@ export class MainView extends LitElement {
         `;
     }
 
+    _renderModeSwitcher() {
+        return html`
+            <div class="mode-switcher" role="group" aria-label="Call Mode">
+                <button
+                    type="button"
+                    class="mode-btn ${this.selectedProfile !== 'general_call' ? 'active' : ''}"
+                    aria-pressed=${this.selectedProfile !== 'general_call' ? 'true' : 'false'}
+                    @click=${() => this.onProfileChange('discussant')}
+                >
+                    Technical Interview
+                    <span class="mode-btn-sub">Structured Q&amp;A, maths &amp; diagrams</span>
+                </button>
+                <button
+                    type="button"
+                    class="mode-btn ${this.selectedProfile === 'general_call' ? 'active' : ''}"
+                    aria-pressed=${this.selectedProfile === 'general_call' ? 'true' : 'false'}
+                    @click=${() => this.onProfileChange('general_call')}
+                >
+                    General Call (Multilingual)
+                    <span class="mode-btn-sub">Any language, replies in the same language</span>
+                </button>
+            </div>
+        `;
+    }
+
     _renderVertexMode() {
         const v = this._vertex;
         return html`
+            ${this._renderModeSwitcher()}
             ${this._renderStartButton()} ${this.startError ? html`<div class="start-error" role="alert">${this.startError}</div>` : ''}
 
             <div class="config-section vertex-summary">

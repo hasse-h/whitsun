@@ -135,7 +135,7 @@ const waitFor = async cond => {
     for (let i = 0; i < 400 && !cond(); i++) await sleep(5);
     assert.ok(cond(), 'condition not reached in time');
 };
-const say = message => sessions.at(-1).callbacks.onmessage(message);
+const say = message => global.geminiSessionRef.current.callbacks.onmessage(message);
 const interim = t => say({ serverContent: { interimInputTranscription: { text: t } } });
 const final = t => {
     say({ serverContent: { inputTranscription: { text: t } } });
@@ -149,9 +149,9 @@ async function start(mode = 'cascade') {
     return ui;
 }
 async function reconnect() {
-    const old = sessions.at(-1);
+    const old = global.geminiSessionRef.current;
     old.callbacks.onclose({ code: 1011, reason: 'gone' });
-    await waitFor(() => sessions.at(-1) !== old && sent.some(([ch, s]) => ch === 'update-status' && s === 'Reconnected! Listening...'));
+    await waitFor(() => global.geminiSessionRef.current !== old && sent.some(([ch, s]) => ch === 'update-status' && s === 'Reconnected! Listening...'));
 }
 test.after(() => gemini.closeVertexSessions());
 

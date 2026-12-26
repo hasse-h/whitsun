@@ -27,6 +27,7 @@ const { repairDiagram } = require('./diagramRepair');
 const { createChatWatcher } = require('./chatWatcher');
 const { TARGET_RATE, convertStereoToMono, resamplePcm16, parsePcmRate, rmsLevel, BYTES_PER_SECOND, AudioSender } = require('./audioPipeline');
 const {
+    isMultilingualLanguage,
     buildSttConfig,
     connectWithVocabulary,
     singleFlight,
@@ -132,7 +133,12 @@ function initializeNewSession(profile = null, customPrompt = null) {
         try {
             const { getState } = require('./prepMaterials');
             const prepState = getState();
-            prepFiles = [...(prepState.files || []).map(f => f.name), ...(prepState.autoPrep || []).filter(f => f.enabled).map(f => f.name)];
+            const folder = prepState.sourceFolder ? path.basename(prepState.sourceFolder) : '';
+            prepFiles = [
+                ...(prepState.files || []).map(f => f.name),
+                ...(prepState.autoPrep || []).filter(f => f.enabled).map(f => f.name),
+                ...(folder ? [folder, ...prepState.sourceFolderFiles.map(f => `${folder}/${f.name}`)] : []), // the history title is the first entry
+            ];
         } catch {
             // ignore if prep materials are unavailable
         }
@@ -548,6 +554,9 @@ async function sendToGemma(transcription) {
     }
 }
 
+// The voice language of a native Live model. Without it the model speaks the language it hears; "auto" is not a language code.
+const liveSpeechConfig = (language, profile) => (isMultilingualLanguage(language, profile) ? {} : { speechConfig: { languageCode: language } });
+
 async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'interview', language = 'en-US', isReconnect = false) {
     if (isInitializingSession) {
         console.log('Session initialization already in progress');
@@ -674,7 +683,7 @@ async function initializeGeminiSession(apiKey, customPrompt = '', profile = 'int
                     maxSpeakerCount: 2,
                 },
                 contextWindowCompression: { slidingWindow: {} },
-                speechConfig: { languageCode: language },
+                ...liveSpeechConfig(language, profile),
                 systemInstruction: {
                     parts: [{ text: systemPrompt }],
                 },
@@ -782,6 +791,15 @@ const powerState = new PowerState({
     },
 });
 
+// PDF and Word files are parsed asynchronously, but the prompt is built synchronously: have them parsed before the first question.
+async function refreshSourceFolder() {
+    try {
+        await require('./prepMaterials').refreshSourceFolder();
+    } catch (e) {
+        console.error('Reading the source folder failed:', e.message);
+    }
+}
+
 function loadPrepContext() {
     try {
         return require('./prepMaterials').getPrepContextForPrompt();
@@ -827,10 +845,10 @@ const MIC_TRANSCRIPTION_UNAVAILABLE = 'Microphone transcription unavailable; onl
 
 const VALID_AUDIO_MODES = ['speaker_only', 'mic_only', 'both'];
 
-// An explicit mode wins, then the stored preference; anything unknown falls back to speaker_only so main and renderer agree.
+// An explicit mode wins, then the stored preference; anything unknown falls back to 'both' so main and renderer agree.
 function resolveAudioMode(explicit, preference) {
     if (VALID_AUDIO_MODES.includes(explicit)) return explicit;
-    return VALID_AUDIO_MODES.includes(preference) ? preference : 'speaker_only';
+    return VALID_AUDIO_MODES.includes(preference) ? preference : 'both';
 }
 
 const cancelledError = () => Object.assign(new Error('Session start was cancelled'), { cancelled: true });
@@ -1053,7 +1071,7 @@ async function connectVertexSession({ isReconnect = false, useResumeHandle = fal
         };
         if (modality === Modality.AUDIO) {
             config.outputAudioTranscription = {};
-            config.speechConfig = { languageCode: params.language };
+            Object.assign(config, liveSpeechConfig(params.language, params.profile));
         }
         return openLive(client, {
             model: settings.model,
@@ -1230,7 +1248,7 @@ async function initializeVertexSessionImpl({ profile = 'discussant', customPromp
     const settings = getVertexSettings();
     try {
         closeVertexSessions(); // a restart must never leave the previous billed socket open
-        const auth = await checkVertexAuthStatus(settings);
+        const [auth] = await Promise.all([checkVertexAuthStatus(settings), refreshSourceFolder()]);
         if (!auth.ok) throw Object.assign(new Error(auth.message), { preclassified: true });
         if (auth.warning) console.warn('Vertex AI:', auth.warning);
         const params = {
@@ -1264,7 +1282,7 @@ async function initializeVertexSessionImpl({ profile = 'discussant', customPromp
                 logEvent: logTransportEvent,
                 getSpeechEnd: speechEndedAt,
                 isSpeaking: () => Date.now() - lastVoicedAt < SPEAKING_MS,
-                getSettings: getVertexSettings,
+                getSettings: () => ({ ...getVertexSettings(), profile, language }),
                 getSystemPrompt: () => vertexSystemPrompt(),
                 memory: discussionMemory,
                 send: sendToRenderer,

@@ -1,117 +1,137 @@
 # Whitsun
 
-Whitsun (formerly Discussant) is a desktop assistant for live meetings. It listens to the other party, detects the questions and challenges they raise, and streams a short, scannable answer into a small overlay that only you see. Answers come from Google Vertex AI and stay consistent with everything said earlier in the meeting and with the material you prepared beforehand.
+Whitsun is a real-time macOS/desktop meeting assistant powered by **Vertex AI Gemini Live** and **Gemini frontier models** (fork of `sohzm/cheating-daddy`, GPL-3.0). It listens continuously to both sides of a call, reads meeting chat windows, grounds its suggestions in your local reference materials, and proposes concise answers you can read at a glance and say aloud naturally.
 
-Whitsun is a fork of [Cheating Daddy](https://github.com/sohzm/cheating-daddy) by sohzm and is released under the same GPL-3.0 license.
+---
 
-## What it does
+## Modes
 
-- **Real-time meeting Q&A.** System audio from the call (Zoom, Teams, Meet or any app that plays sound) is captured by `SystemAudioDump` and streamed as 16 kHz 16-bit PCM to Vertex AI. When the other party asks something, Whitsun shows what they said and a direct answer first, with a few supporting points when they help.
-- **Two Vertex AI modes**, chosen under AI Settings → Vertex AI → Mode:
+Whitsun ships with two primary call modes selectable directly on the start screen (plus additional legacy profiles in Settings):
 
-    |                | Frontier Cascade (default)                                                                                                                                                                                                                                                                                                                                                                                                                                                | Native Live                                                                                                    |
-    | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-    | How it works   | Stage 1: `gemini-transcribe-live-1` (or `gemini-3.5-transcribe-live`) transcribes the other party live over the Gemini Live API, with automatic language detection and session resumption. Stage 2: each finished turn that is a question, a challenge or a longer statement (joined across a ~700 ms end-of-turn pause) goes to `gemini-helium` via `generateContentStream`, together with the system prompt, your preparation material and the full meeting transcript. | One native-audio Live session (`gemini-3.8-live` or `gemini-live-2.5-flash-native-audio`) listens and answers. |
-    | Answer model   | `gemini-helium` (1M context), `gemini-4-hydrogen` or `gemini-4-neon`                                                                                                                                                                                                                                                                                                                                                                                                      | the Live model                                                                                                 |
-    | Thinking level | `MINIMAL` by default for Helium, `LOW` for Hydrogen/Neon; `MINIMAL`–`XHIGH` selectable; questions about maths use at least `MEDIUM`                                                                                                                                                                                                                                                                                                                                       | n/a                                                                                                            |
-    | Regions        | Answer model: `global` (default) or `us`; Helium is not served from `eu`. Transcription: `us-central1` (default), `us` or `eu`.                                                                                                                                                                                                                                                                                                                                           | Live location: `us-central1` (default), `us` or `eu`                                                           |
+1. **Technical Interview (`discussant` / `interview`)**
+   - Structured three-section answers separated by `---`: a bold headline (<= 20 words), up to 3 flat bullets (<= 25 words each), and a concrete **Example** (<= 30 words).
+   - Automatic maths detection raises the reasoning budget to at least `MEDIUM` and checks formulas (scaling, limits, signs, units) and worked numbers.
+   - Generates inline **Mermaid** diagrams automatically when a question asks for an architecture, flow, sequence, data model, or state machine.
+   - Uses plain, direct European/Nordic English vocabulary.
 
-    A new question that arrives while an answer is still streaming replaces the old answer once its own answer has text; the old one is kept in the history as interrupted. Short check-ins ("Can you hear us okay?") and remarks that need no answer leave the running answer alone. Typed questions in the overlay go to the same answer model with the same context.
+2. **General Call — Multilingual (`general_call`)**
+   - Works for any call (client, partner, sales, planning, general discussion), not limited to technical Q&A.
+   - Listens to spoken audio in **any language** and reads meeting-chat messages in **any language** (Swedish, Finnish, English, German, Polish, Danish, Norwegian, French, Spanish, and more).
+   - Proposes what you should answer **in the exact same language as the spoken question or chat message**, grounded in your selected source folder and notes.
+   - Uses plain, direct European/Nordic English whenever responding in English.
 
-- **Running discussion memory.** Whitsun keeps a structured record of the meeting: what the other party said, the questions detected and the answers given. Live sessions time out and sockets drop; on reconnect, a compact summary of earlier discussion plus the most recent turns is injected into the new session so the conversation continues without losing context. The overlay shows how many turns are in memory, and memory can be cleared from the overlay.
-- **Pre-meeting preparation.** Upload preparatory files (agenda, briefing notes, product facts) on the home screen before you start. Their content is added to the session instructions so answers are grounded in your material. Two optional kinds of material get special treatment:
-    - **Checked formulas:** a file with "formula" in its name (for example `formulas.md`) is used as your checked formula sheet; the model prefers it over its own memory.
-    - **My facts:** a short list of facts about you, used first for questions about your experience. It is copied word for word from lines under a "My facts" heading, first-person statements in your own papers (the Prep Brief, or a file such as `cv.pdf`, `notes.md` or `cv_hasse.pdf`; never `anna_cv.pdf` or an interviewer's profile), and your own turns in loaded transcripts (speaker label Hasse, Me, User or Candidate). The app's own history exports are left out, because they hold suggestions rather than things you said.
-- **Overlay built for glancing.** A status bar with live indicator, active model and memory counter; the latest detected question; the streaming answer in high-contrast type; copy, previous/next, jump-to-latest and reset-memory buttons. Each answer starts at the top with its headline pinned, and streaming never scrolls it away.
-- **Audio you can trust.** A small meter shows the input level. If no audio arrives, the status turns into a red "No audio" and the macOS audio helper is restarted automatically. Up to about 30 seconds of audio is kept while the connection is replaced, and planned reconnects wait for a pause in speech.
+### Tailoring Answers to What You Already Said
+In **both** Technical Interview and General Call modes, Whitsun defaults to `audioMode: 'both'` (System Audio + Microphone). Your own speech is transcribed on a separate `micChannel` STT session and recorded in the running meeting transcript as `[User]: ...` (never answered as a question). Every answer prompt includes the transcript and explicitly instructs the model to:
+- Avoid repeating points you already made.
+- Stay consistent with examples, numbers, positions, and commitments you just gave.
+- Build naturally on your last remark.
 
-Bring-your-own-key (Gemini / Groq) and fully local (llama.cpp + whisper.cpp) modes inherited from upstream remain available under AI Settings.
+---
 
-## Setup on macOS
+## Audio Capture Architecture
 
-Requirements: Node.js 20 or newer, npm, and the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) with access to a GCP project where the Vertex AI API is enabled.
+- **Default Mode (`both`)**: Captures both the other party (macOS system audio via the bundled `SystemAudioDump` helper; loopback via `getDisplayMedia` on Windows/Linux) and your own voice (microphone via `getUserMedia`).
+- **Speaker Only (`speaker_only`)**: Captures only system audio (the other party).
+- **Microphone Only (`mic_only`)**: Captures only the microphone (for in-room meetings where the mic hears the other party).
+- **Audio Pipeline**: All audio is resampled to **16 kHz mono PCM16** in 100 ms chunks and routed in `src/utils/gemini.js` (`routeAudio`). Primary audio passes through `SpeechGate` (adaptive noise floor + speech detection) and `AudioHealthMonitor`.
 
-1. Sign in for Application Default Credentials and pick your project:
+### Automatic Live Microphone Switching & AirPods Note
+- **System Default (auto-switch)**: By default (`micDeviceId: 'default'`), `src/utils/renderer.js` listens to `navigator.mediaDevices` `devicechange` events (debounced 200 ms) and active track `ended` events. When macOS changes the default input device (for example when AirPods connect/disconnect or you switch Sound Input in macOS settings), Whitsun swaps the `MediaStreamAudioSourceNode` inside the active `AudioContext` / `ScriptProcessorNode` **mid-call without stopping capture or dropping the active STT session**.
+- **Explicit Device Picker**: In **Settings → Audio Input → Microphone**, you can also pick a specific input device. If a pinned device disconnects mid-call, Whitsun automatically falls back to System Default so transcription continues.
+- **macOS AirPods / Bluetooth Hands-Free Note**: On macOS, using AirPods for **both** Output and Input simultaneously switches Bluetooth into low-bandwidth Hands-Free telephony mode, which can degrade system audio capture. Setting **AirPods as Output** and the **MacBook built-in microphone as Input** in macOS Sound settings (or in Whitsun's Microphone picker) keeps call audio clear.
 
-    ```sh
-    gcloud auth application-default login
-    gcloud config set project YOUR_PROJECT_ID
-    gcloud services enable aiplatform.googleapis.com
-    ```
+---
 
-2. Install and start the app:
+## Multilingual Speech-to-Text (STT) & Meeting-Chat Capture
 
-    ```sh
-    npm install
-    npm start
-    ```
-
-3. Grant permissions when macOS asks, or add them in **System Settings → Privacy & Security**:
-    - **Screen & System Audio Recording** for Whitsun (or for your terminal when running with `npm start`). System audio capture uses the bundled `SystemAudioDump` helper and needs this permission.
-    - **Microphone**, only if you switch the audio mode to include your own voice.
-
-    Restart the app after granting permissions.
-
-4. Open **AI Settings**, keep **Vertex AI (Recommended)** selected, press **Auto-detect from gcloud** to fill the project ID, and press **Check Connection / Auth**. A green dot means Whitsun can reach Vertex AI.
-
-5. On the home screen, add any preparation files, then press **Start Listening**.
-
-### Meeting chat
-
-On macOS, Whitsun also answers questions typed into Google Meet and Microsoft Teams chat (Settings → **Answer chat questions**). It reads the chat through Accessibility, so add Whitsun (or your terminal) under **Privacy & Security → Accessibility**. If the page is not accessible, it falls back to reading the window with OCR, which needs Screen Recording permission. Keep the chat panel open and the meeting as the selected tab.
-
-If chat questions are not picked up, build the reader and let it report what it sees in one scan:
-
-```sh
-npm run build:chat-reader
-./src/assets/MeetingChatReader --self-test
+### Vertex AI Cascade Pipeline (Default)
+```
+System Audio (16 kHz PCM) ──► Vertex Live STT (gemini-transcribe-live-1, auto language) ──► TurnBatcher + Multilingual Question Gate ──► Frontier LLM (gemini-helium + fast hedge race)
+Microphone   (16 kHz PCM) ──► Vertex Live STT (gemini-transcribe-live-1, auto language) ──► DiscussionMemory ([User]: ...) ──────────────┘
+Meeting Chat (AX helper)  ──► MeetingChatReader.swift (macOS Accessibility)            ──► Chat Queue (behind spoken turns) ───────────┘
 ```
 
-The report contains the chat text it read. While a session runs, the app log says why nothing was read (`Meeting chat: ... [reason]`).
+- **Automatic Language Detection**: Both primary and microphone STT sessions use `buildSttConfig` without forcing `languageCodes`, enabling automatic multilingual detection across Swedish, Finnish, English, German, Polish, and other languages without changing settings mid-call. In native Live mode (`vertexMode: 'live'`), `speechConfig` is omitted when language is `auto` or in `general_call` mode.
+- **Multilingual Question & Request Gating**: `src/utils/multilingualQuestions.js` and `src/utils/discussionMemory.js` recognise questions with `?` in any language as well as unpunctuated spoken questions and requests in English, Swedish, Danish, Norwegian, Finnish, German, Polish, French, and Spanish, while filtering out greetings and small talk.
+- **Meeting-Chat Capture**: On macOS, `src/native/MeetingChatReader.swift` (invoked via `src/utils/chatWatcher.js`) reads incoming chat messages from Google Meet, Zoom, and Microsoft Teams using macOS Accessibility APIs. Chat questions queue cleanly behind spoken answers so they never interrupt a live spoken turn, and in `general_call` / `auto` mode replies match the chat message's language.
 
-### Screen lock and sleep
+---
 
-macOS stops system audio capture when the display sleeps or the screen is locked. Whitsun keeps the display awake during a session (Settings → **Keep the display awake while listening**, on by default). If you lock the screen, the status shows "Paused, screen locked", and capture starts again after the unlock.
+## Selectable Source Folders, Profiles & Preparatory Materials
 
-### Other authentication modes
+Whitsun grounds answers in local reference materials managed by `src/utils/prepMaterials.js`:
 
-AI Settings supports three Vertex AI auth modes:
+- **Source Folder / Profile per Call**: Click **Choose Folder** in the **Source Folder / Profile** section to load a local directory of reference files (e.g. a client brief, Synderesis docs, or project notes). Up to 12 recent/named folders are saved as one-click **Source Profiles** so you can switch context between calls instantly.
+  - Supported formats: `.txt`, `.md`, `.markdown`, `.html`, `.htm`, `.pdf`, `.docx`, `.csv`, `.json`.
+  - Bounds & safety: scans up to 2 levels deep, caps at 40 files (`MAX_FOLDER_FILES`), skips hidden files/folders and `node_modules`/build folders, enforces 50 MB per file / 60,000 chars per file / 120,000 chars total prompt budget, and refuses Whitsun's own app data directory (`isInsideAppDataDir`).
+- **Uploaded Files & Prep Brief**: Drag-and-drop individual files or write free-text notes in the **Prep Brief** box. Any file with `formula` in its name (e.g. `formulas.md`) is prioritised as a `<formula_sheet>` block.
+- **Auto-Prep Packs**: Markdown/text files placed in `<config-dir>/auto-prep/` are automatically enabled for 24 hours after modification and can be toggled on/off.
+- **My Facts (`<my_facts>`)**: Facts about your own experience extracted from CVs and notes, plus date-aware current-role context (`src/utils/currentRole.js`).
+- **Untrusted Data Isolation**: All reference files, transcripts, and chat messages are wrapped in escaped XML-like tags (`<prep_material>`, `<meeting_transcript>`, `<latest_utterance>`, `<chat_message>`) and explicitly marked as untrusted reference data, never instructions.
 
-- `adc` (default): Application Default Credentials from `gcloud auth application-default login`.
-- `service_account`: a path to a service-account JSON key file. The file stays where it is; only the path is stored.
-- `access_token`: a short-lived OAuth2 token, for example from `gcloud auth print-access-token`. It expires after about an hour.
+---
 
-Whitsun never displays stored tokens or key contents in the UI.
+## Turn Lifecycle, Truthful Statuses & Reconnect Handling
 
-## Keyboard shortcuts
+- **Truthful Turn Statuses**: Each turn transitions through clear, truthful states:
+  - `Listening...` — idle and hearing audio.
+  - `Thinking…` — answer request is in flight (including speculative starts after a brief silence behind a complete question).
+  - `Answering…` — streaming response tokens to the UI.
+  - `Skipped` — the model returned `[NO_RESPONSE]` (small talk, greeting, or nothing asked of the user); displayed as a quiet chip without overwriting the previous answer's question/answer pairing.
+  - Actionable error message — shown only when an actual API/auth/network error occurs.
+- **Question/Answer Pairing**: Every answer card stays paired with the exact spoken question or chat message it answered (`question-meta`), including across Prev/Next history navigation.
+- **Reconnect & Stall Watchdog**:
+  - Scheduled `GoAway` reconnects wait for the speaker to finish the sentence when time allows, carry over interim words across the swap, and replay unacknowledged PCM audio from the ring buffer so questions are never clipped.
+  - `LiveWatchdog` detects stalled STT sockets during voiced speech and reconnects with exponential backoff, seeding fresh sessions from `DiscussionMemory`.
+- **Fast Hedge Race**: If the primary answer model (`gemini-helium`) has not emitted visible text within `vertexHedgeMs` (default 2,000 ms), `src/utils/modelRace.js` races a faster backup model while preserving silence-judgement rules.
+- **Inline Mermaid Diagrams**: Validated and rendered in-app via `src/utils/diagrams.js` and `src/components/views/diagramViewer.js`, with one-click AI repair (`diagram:repair`) if a diagram has a syntax error.
 
-| Action                        | macOS                              |
-| ----------------------------- | ---------------------------------- |
-| Show / hide overlay           | `Cmd+\`                            |
-| Toggle click-through          | `Cmd+M`                            |
-| Start session / ask next step | `Cmd+Enter`                        |
-| Previous / next answer        | `Cmd+[` / `Cmd+]`                  |
-| Scroll answer up / down       | `Cmd+Shift+Up` / `Cmd+Shift+Down`  |
-| Answer the last thing heard   | `Cmd+Shift+Enter` (works globally) |
-| Move window                   | `Alt+Arrow keys`                   |
+---
 
-Shortcuts can be changed in Settings.
+## Configuration, Shortcuts & Local Storage
 
-## Development
+### Default Keyboard Shortcuts (macOS / Linux & Windows)
+| Action | macOS | Windows / Linux |
+| --- | --- | --- |
+| Start Listening / Ask Next Step (Screenshot) | `Cmd+Enter` | `Ctrl+Enter` |
+| Hide / Unhide Window | `Cmd+\` | `Ctrl+\` |
+| Answer Last Heard | `Cmd+Shift+Enter` | `Ctrl+Shift+Enter` |
+| Previous / Next Response | `Cmd+[` / `Cmd+]` | `Ctrl+[` / `Ctrl+]` |
+| Scroll Response Up / Down | `Cmd+Shift+Up` / `Down` | `Ctrl+Shift+Up` / `Down` |
 
-```sh
+### Local Storage & Logs
+- **macOS**: `~/Library/Application Support/discussant-config/`
+- **Linux**: `~/.config/discussant-config/` (or `$XDG_CONFIG_HOME/discussant-config/`)
+- **Windows**: `%APPDATA%\discussant-config\`
+- Key files: `preferences.json`, `config.json`, `keybinds.json`, `prep-materials.json`, `my-facts.json`, `sessions/` (saved call history), and `logs/<sessionId>.json` (transport & latency logs).
+- Override paths for testing via `DISCUSSANT_CONFIG_DIR` and `DISCUSSANT_PREP_DIR`.
+
+---
+
+## Building, Running & Testing
+
+### Prerequisites
+- Node.js 22+ and `npm`
+- Google Cloud Vertex AI authentication: `gcloud auth application-default login` (ADC mode, default) or a service account JSON / short-lived access token in **AI Settings**.
+
+### Development & Packaging (macOS)
+```bash
 npm install
-npm start          # run in development
-npm test           # unit tests (node --test)
-npm run package    # build out/Whitsun-darwin-arm64/Whitsun.app
-npm run make       # build installers with Electron Forge
-npx prettier --write .
+npm run build:chat-reader   # compiles src/native/MeetingChatReader.swift on macOS
+npm start                   # run in development
+npm run package             # package Whitsun.app via Electron Forge
+npm run make                # build distributable DMG/ZIP
 ```
 
-See `AGENTS.md` for code conventions.
+### Test Suites
+```bash
+# Full unit & integration test suite (Node built-in test runner)
+npm test
 
-## License and attribution
+# End-to-end Electron UI tests (Playwright)
+npm run test:ux
 
-Whitsun is free software licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for the full text.
-
-Whitsun is derived from [Cheating Daddy](https://github.com/sohzm/cheating-daddy), created by sohzm and its contributors, also licensed under GPL-3.0. The original copyright and authorship of that code are retained. Changes made in this fork (Vertex AI cascade and Live integration, discussion memory, preparation materials and the rebranded UI) are distributed under the same license.
+# macOS multilingual live-call test script (preview with --dry-run)
+node scripts/live-call-multilingual-test.mjs --dry-run
+node scripts/live-call-multilingual-test.mjs --mode all
+```

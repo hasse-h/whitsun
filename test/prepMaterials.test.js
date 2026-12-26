@@ -148,7 +148,7 @@ test('removeFile, setNotes, clearAll, getState', async () => {
     assert.deepEqual(prep.getState(), withNotes);
 
     const cleared = await prep.clearAll();
-    assert.deepEqual(cleared, { files: [], notes: '', autoPrep: [], totalChars: 0 });
+    assert.deepEqual(cleared, { files: [], notes: '', autoPrep: [], sourceFolder: null, sourceFolderFiles: [], sourceProfiles: [], totalChars: 0 });
     assert.deepEqual(prep.getState(), cleared);
 });
 
@@ -191,12 +191,16 @@ test('IPC handlers validate input and wrap results', async () => {
         'my-facts:set-text',
         'prep:add-files',
         'prep:clear-all',
+        'prep:clear-source-folder',
         'prep:delete-auto-prep',
         'prep:get-state',
         'prep:list-auto-prep',
         'prep:pick-files',
+        'prep:pick-source-folder',
         'prep:remove-file',
+        'prep:remove-source-profile',
         'prep:set-notes',
+        'prep:set-source-folder',
         'prep:toggle-auto-prep',
     ]);
 
@@ -407,4 +411,54 @@ test('C5: the file picker opens as a child of the requesting window', async () =
     calls.length = 0;
     await handlers['prep:pick-files']({ win: null });
     assert.equal(calls[0].length, 1, 'no window found: plain dialog');
+});
+
+
+test('source folder: loads supported files, skips hidden/node_modules, saves profiles, switches and clears cleanly', async () => {
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-src-a-'));
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-src-b-'));
+    try {
+        fs.writeFileSync(path.join(dirA, 'client-brief.md'), '# Client Brief\nDelivery window is 6 weeks. Budget is EUR 45,000.');
+        fs.writeFileSync(path.join(dirA, '.hidden.md'), 'secret hidden note');
+        fs.mkdirSync(path.join(dirA, 'node_modules'), { recursive: true });
+        fs.writeFileSync(path.join(dirA, 'node_modules', 'pkg.md'), 'ignored dep');
+        fs.mkdirSync(path.join(dirA, 'sub'), { recursive: true });
+        fs.writeFileSync(path.join(dirA, 'sub', 'pricing.txt'), 'Standard tier: 290 EUR/month.');
+        fs.writeFileSync(path.join(dirB, 'synderesis.md'), 'Synderesis supports Catholic, Lutheran, Orthodox and Custom presets.');
+
+        const stateA = await prep.setSourceFolder(dirA, 'Client Alpha');
+        assert.equal(stateA.sourceFolder, path.resolve(dirA));
+        assert.equal(stateA.sourceFolderFiles.length, 2);
+        assert.ok(stateA.sourceFolderFiles.some(f => f.name === 'client-brief.md'));
+        assert.ok(stateA.sourceFolderFiles.some(f => f.name === 'sub/pricing.txt'));
+        assert.ok(!stateA.sourceFolderFiles.some(f => f.name.includes('hidden') || f.name.includes('node_modules')));
+        assert.equal(stateA.sourceProfiles[0].name, 'Client Alpha');
+
+        const ctxA = prep.getPrepContextForPrompt();
+        assert.match(ctxA, /Delivery window is 6 weeks/);
+        assert.match(ctxA, /Standard tier: 290 EUR\/month/);
+
+        const stateB = await prep.setSourceFolder(dirB, 'Synderesis');
+        assert.equal(stateB.sourceFolder, path.resolve(dirB));
+        assert.equal(stateB.sourceProfiles.length, 2);
+        assert.equal(stateB.sourceProfiles[0].name, 'Synderesis');
+        assert.match(prep.getPrepContextForPrompt(), /Catholic, Lutheran, Orthodox/);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Delivery window is 6 weeks/);
+
+        const cleared = await prep.clearSourceFolder();
+        assert.equal(cleared.sourceFolder, null);
+        assert.equal(cleared.sourceFolderFiles.length, 0);
+        assert.equal(cleared.sourceProfiles.length, 2, 'saved profiles remain available after clearing active folder');
+
+        const afterRemove = await prep.removeSourceProfile(stateB.sourceProfiles[0].id);
+        assert.equal(afterRemove.sourceProfiles.length, 1);
+    } finally {
+        await prep.clearSourceFolder();
+        fs.rmSync(dirA, { recursive: true, force: true });
+        fs.rmSync(dirB, { recursive: true, force: true });
+    }
+});
+
+test('source folder rejects Whitsun own app data directory', async () => {
+    await assert.rejects(() => prep.setSourceFolder(prep.getPrepDir()), /own data directory/i);
 });

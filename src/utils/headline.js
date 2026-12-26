@@ -11,8 +11,9 @@
     const DANGLING =
         /^(?:a|an|the|and|or|but|so|because|since|as|of|to|in|on|at|by|for|from|with|without|over|than|that|which|when|while|if|is|are|was|were|be|its?|their|our|my|your|not|into|per|via)$/i;
 
+    const HEADLINE_PROFILES = ['discussant', 'interview', 'general_call'];
     // The other profiles answer in one to three ready-to-say sentences, which have no headline.
-    const hasHeadlineLimit = profile => profile === 'discussant' || profile === 'interview' || !profile;
+    const hasHeadlineLimit = profile => !profile || HEADLINE_PROFILES.includes(profile);
 
     const wordsOf = text => text.trim().split(/\s+/).filter(Boolean);
     // An odd number of $ or ` means the cut went through a formula or code, which would break the rendering.

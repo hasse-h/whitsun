@@ -834,3 +834,35 @@ test('a failure outside the model call is shown and logged, and the queue goes o
     assert.deepEqual(f.asked, ['chat?'], 'the failed request does not count as running');
     f.cascade.stop();
 });
+
+
+test('buildCascadeRequest includes [User] utterances and language-matching reminder for general_call and auto language', () => {
+    const reqSpoken = buildCascadeRequest({
+        model: 'gemini-helium',
+        thinkingLevel: 'MINIMAL',
+        systemPrompt: 'sys',
+        transcript: '[User]: Vi har redan lovat leverans i mars.\n[Other party]: Hur ser prismodellen ut?',
+        question: 'Hur ser prismodellen ut?',
+        source: 'other_party',
+        profile: 'general_call',
+        language: 'auto',
+    });
+    const textSpoken = reqSpoken.contents[0].parts[0].text;
+    assert.match(textSpoken, /\[User\]: Vi har redan lovat leverans i mars\./);
+    assert.match(textSpoken, /same language/i);
+
+    const reqChat = buildCascadeRequest({
+        model: 'gemini-helium',
+        thinkingLevel: 'MINIMAL',
+        systemPrompt: 'sys',
+        transcript: '',
+        question: 'Voitteko lähettää tarjouksen huomenna?',
+        source: 'chat',
+        sender: 'Matti',
+        profile: 'general_call',
+        language: 'auto',
+    });
+    const textChat = reqChat.contents[0].parts[0].text;
+    assert.match(textChat, /<chat_message>Voitteko lähettää tarjouksen huomenna\?<\/chat_message>/);
+    assert.match(textChat, /same language/i);
+});

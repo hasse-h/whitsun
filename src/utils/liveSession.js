@@ -40,7 +40,13 @@ function connectWithTimeout(connectPromise, timeoutMs = 15000) {
     return Promise.race([connectPromise, timeout]).finally(() => clearTimeout(timer));
 }
 
-// Setup of the transcription-only session. customVocabulary is the documented hint field for speech recognition;
+// Whether speech and answers follow whatever language is spoken: "Auto-detect" in Settings, or a General Call in any setting.
+function isMultilingualLanguage(language, profile) {
+    return !language || language === 'auto' || profile === 'general_call';
+}
+
+// Setup of the transcription-only session, for the other party and for the user's own microphone. The language is always
+// detected automatically, whatever the language setting says: people switch languages in the middle of a call. customVocabulary is the documented hint field for speech recognition;
 // a transcribe model takes no systemInstruction, so names must not be sent there.
 function buildSttConfig({ handle = null, vocabulary = [] } = {}) {
     return {
@@ -163,6 +169,7 @@ class PauseReconnect {
 }
 
 module.exports = {
+    isMultilingualLanguage,
     buildSttConfig,
     connectWithVocabulary,
     singleFlight,

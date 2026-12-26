@@ -16,6 +16,9 @@ export class PrepMaterialsPanel extends LitElement {
     static properties = {
         _files: { state: true },
         _autoPrep: { state: true },
+        _sourceFolder: { state: true },
+        _sourceFolderFiles: { state: true },
+        _sourceProfiles: { state: true },
         _notes: { state: true },
         _totalChars: { state: true },
         _dragging: { state: true },
@@ -288,6 +291,9 @@ export class PrepMaterialsPanel extends LitElement {
         super();
         this._files = [];
         this._autoPrep = [];
+        this._sourceFolder = null;
+        this._sourceFolderFiles = [];
+        this._sourceProfiles = [];
         this._onWindowFocus = () => this._refreshAutoPrep();
         this._notes = '';
         this._totalChars = 0;
@@ -339,6 +345,9 @@ export class PrepMaterialsPanel extends LitElement {
     _applyState(state, { keepNotes = false } = {}) {
         this._files = state.files || [];
         this._autoPrep = state.autoPrep || [];
+        this._sourceFolder = state.sourceFolder || null;
+        this._sourceFolderFiles = state.sourceFolderFiles || [];
+        this._sourceProfiles = state.sourceProfiles || [];
         this._totalChars = state.totalChars || 0;
         // Don't clobber what the user is typing with a slightly older saved copy
         if (!keepNotes && !this._notesTimer && !this._notesSaving) this._notes = state.notes || '';
@@ -366,6 +375,22 @@ export class PrepMaterialsPanel extends LitElement {
                 })
             );
         }
+    }
+
+    _pickSourceFolder() {
+        return this._withBusy(() => this._call('prep:pick-source-folder'));
+    }
+
+    _selectSourceProfile(folderPath) {
+        return this._withBusy(() => this._call('prep:set-source-folder', folderPath));
+    }
+
+    _clearSourceFolder() {
+        return this._withBusy(() => this._call('prep:clear-source-folder'));
+    }
+
+    _removeSourceProfile(id) {
+        return this._withBusy(() => this._call('prep:remove-source-profile', id));
     }
 
     _pickFiles() {
@@ -456,18 +481,94 @@ export class PrepMaterialsPanel extends LitElement {
     }
 
     render() {
-        const hasContent = this._files.length > 0 || this._notes.trim().length > 0;
+        const totalFileCount = this._files.length + this._sourceFolderFiles.length;
+        const hasContent = totalFileCount > 0 || Boolean(this._sourceFolder) || this._notes.trim().length > 0;
         return html`
             <div class="panel">
                 <div class="header">
                     <span class="title">Preparatory materials</span>
                     <span class="summary" title="Loaded into the AI context when the session starts">
-                        ${this._files.length} file${this._files.length === 1 ? '' : 's'} · ${formatChars(this._totalChars)}
+                        ${totalFileCount} file${totalFileCount === 1 ? '' : 's'} · ${formatChars(this._totalChars)}
                     </span>
                     <div class="actions">
                         ${hasContent ? html`<button class="danger" ?disabled=${this._busy} @click=${this._clearAll}>Clear All</button>` : ''}
                         <button ?disabled=${this._busy} @click=${this._pickFiles}>${this._busy ? 'Loading…' : 'Add Files'}</button>
                     </div>
+                </div>
+
+                <div class="sub-section">
+                    <div class="auto-prep-header">
+                        <span class="auto-prep-title">Source Folder / Profile</span>
+                        <div class="actions">
+                            ${
+                                this._sourceFolder
+                                    ? html`<button class="danger" ?disabled=${this._busy} @click=${this._clearSourceFolder}>Clear Folder</button>`
+                                    : ''
+                            }
+                            <button ?disabled=${this._busy} @click=${this._pickSourceFolder}>Choose Folder</button>
+                        </div>
+                    </div>
+                    ${
+                        this._sourceFolder
+                            ? html`
+                                  <div class="hint" title=${this._sourceFolder}>
+                                      Active folder: <strong>${this._sourceFolder}</strong> (${this._sourceFolderFiles.length} file${
+                                          this._sourceFolderFiles.length === 1 ? '' : 's'
+                                      })
+                                  </div>
+                              `
+                            : html`<span class="hint">Pick a local folder of reference files (briefs, product docs, notes) for this call.</span>`
+                    }
+                    ${
+                        this._sourceProfiles.length
+                            ? html`<ul class="file-list">
+                                  ${this._sourceProfiles.map(
+                                      prof => html`
+                                          <li class="file ${prof.folderPath === this._sourceFolder ? '' : 'inactive'}">
+                                              <button
+                                                  class="toggle-btn ${prof.folderPath === this._sourceFolder ? 'active' : ''}"
+                                                  ?disabled=${this._busy}
+                                                  @click=${() => this._selectSourceProfile(prof.folderPath)}
+                                              >
+                                                  ${prof.folderPath === this._sourceFolder ? 'Active' : 'Use'}
+                                              </button>
+                                              <span class="name" title=${prof.folderPath}>${prof.name}</span>
+                                              <button
+                                                  class="remove"
+                                                  aria-label="Remove profile ${prof.name}"
+                                                  ?disabled=${this._busy}
+                                                  @click=${() => this._removeSourceProfile(prof.id)}
+                                              >
+                                                  ×
+                                              </button>
+                                          </li>
+                                      `
+                                  )}
+                              </ul>`
+                            : ''
+                    }
+                    ${
+                        this._sourceFolderFiles.length
+                            ? html`<ul class="file-list">
+                                  ${this._sourceFolderFiles.slice(0, 8).map(
+                                      f => html`
+                                          <li class="file" title=${f.preview || ''}>
+                                              <span class="badge">${f.ext}</span>
+                                              <span class="name">${f.name}</span>
+                                              <span class="chars ${f.truncated ? 'truncated' : ''}"
+                                                  >${formatChars(f.charCount)}${f.truncated ? ' (truncated)' : ''}</span
+                                              >
+                                          </li>
+                                      `
+                                  )}
+                                  ${
+                                      this._sourceFolderFiles.length > 8
+                                          ? html`<li class="hint">+ ${this._sourceFolderFiles.length - 8} more file(s) loaded from folder</li>`
+                                          : ''
+                                  }
+                              </ul>`
+                            : ''
+                    }
                 </div>
 
                 <div class="sub-section">

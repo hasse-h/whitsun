@@ -215,7 +215,10 @@ export class CustomizeView extends LitElement {
         this.clearStatusMessage = '';
         this.clearStatusType = '';
         this.fontSize = 20;
-        this.audioMode = 'speaker_only';
+        this.audioMode = 'both';
+        this.micDeviceId = 'default';
+        this.micDevices = [];
+        this._onDeviceChange = () => this._loadMicDevices();
         this.customPrompt = '';
         this.theme = 'dark';
         this._loadFromStorage();
@@ -225,6 +228,40 @@ export class CustomizeView extends LitElement {
         return cheatingDaddy.theme.getAll();
     }
 
+    connectedCallback() {
+        super.connectedCallback();
+        this._loadMicDevices();
+        if (typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.addEventListener === 'function') {
+            navigator.mediaDevices.addEventListener('devicechange', this._onDeviceChange);
+        }
+    }
+
+    disconnectedCallback() {
+        super.disconnectedCallback();
+        if (typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.removeEventListener === 'function') {
+            navigator.mediaDevices.removeEventListener('devicechange', this._onDeviceChange);
+        }
+    }
+
+    async _loadMicDevices() {
+        if (typeof navigator === 'undefined' || typeof navigator.mediaDevices?.enumerateDevices !== 'function') return;
+        try {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const seen = new Set();
+            this.micDevices = devices
+                .filter(d => d && d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'default' && d.deviceId !== 'communications')
+                .filter(d => {
+                    if (seen.has(d.deviceId)) return false;
+                    seen.add(d.deviceId);
+                    return true;
+                })
+                .map((d, i) => ({ deviceId: d.deviceId, label: d.label || `Microphone ${i + 1}` }));
+            this.requestUpdate();
+        } catch {
+            // ignore enumeration errors when permission is not yet granted
+        }
+    }
+
     async _loadFromStorage() {
         try {
             const [prefs, keybinds] = await Promise.all([cheatingDaddy.storage.getPreferences(), cheatingDaddy.storage.getKeybinds()]);
@@ -232,7 +269,8 @@ export class CustomizeView extends LitElement {
             this.answerChatQuestions = prefs.answerChatQuestions ?? true;
             this.preventDisplaySleep = prefs.preventDisplaySleep ?? true;
             this.fontSize = Number(prefs.fontSize) > 0 ? Number(prefs.fontSize) : 20;
-            this.audioMode = prefs.audioMode ?? 'speaker_only';
+            this.audioMode = prefs.audioMode ?? 'both';
+            this.micDeviceId = prefs.micDeviceId ?? 'default';
             this.customPrompt = prefs.customPrompt ?? '';
             this.theme = prefs.theme ?? 'dark';
             if (keybinds) {
@@ -249,6 +287,7 @@ export class CustomizeView extends LitElement {
     getProfiles() {
         return [
             { value: 'discussant', name: 'Meeting Q&A (Whitsun)' },
+            { value: 'general_call', name: 'General Call (Multilingual)' },
             { value: 'interview', name: 'Job Interview' },
             { value: 'sales', name: 'Sales Call' },
             { value: 'meeting', name: 'Business Meeting' },
@@ -259,7 +298,12 @@ export class CustomizeView extends LitElement {
 
     getLanguages() {
         return [
+            { value: 'auto', name: 'Auto-detect (Multilingual)' },
             { value: 'en-US', name: 'English (US)' },
+            { value: 'sv-SE', name: 'Swedish (Sweden)' },
+            { value: 'fi-FI', name: 'Finnish (Finland)' },
+            { value: 'da-DK', name: 'Danish (Denmark)' },
+            { value: 'nb-NO', name: 'Norwegian (Norway)' },
             { value: 'en-GB', name: 'English (UK)' },
             { value: 'en-AU', name: 'English (Australia)' },
             { value: 'en-IN', name: 'English (India)' },
@@ -353,6 +397,15 @@ export class CustomizeView extends LitElement {
         this.requestUpdate();
     }
 
+    async handleMicDeviceSelect(e) {
+        this.micDeviceId = e.target.value || 'default';
+        await cheatingDaddy.storage.updatePreference('micDeviceId', this.micDeviceId);
+        if (typeof cheatingDaddy.switchMicDevice === 'function') {
+            await cheatingDaddy.switchMicDevice(this.micDeviceId);
+        }
+        this.requestUpdate();
+    }
+
     async handleThemeChange(e) {
         this.theme = e.target.value;
         await cheatingDaddy.theme.save(this.theme);
@@ -439,7 +492,8 @@ export class CustomizeView extends LitElement {
                 selectedLanguage: 'en-US',
                 selectedScreenshotInterval: '5',
                 selectedImageQuality: 'medium',
-                audioMode: 'speaker_only',
+                audioMode: 'both',
+            micDeviceId: 'default',
                 fontSize: 20,
                 googleSearchEnabled: false,
                 answerChatQuestions: true,
@@ -460,6 +514,7 @@ export class CustomizeView extends LitElement {
             this.selectedLanguage = defaults.selectedLanguage;
             this.selectedImageQuality = defaults.selectedImageQuality;
             this.audioMode = defaults.audioMode;
+            this.micDeviceId = defaults.micDeviceId;
             this.fontSize = defaults.fontSize;
             this.googleSearchEnabled = defaults.googleSearchEnabled;
             this.answerChatQuestions = defaults.answerChatQuestions;
@@ -524,15 +579,31 @@ export class CustomizeView extends LitElement {
                     <div class="form-group">
                         <label class="form-label">Audio Mode</label>
                         <select class="control" .value=${this.audioMode} @change=${this.handleAudioModeSelect}>
-                            <option value="speaker_only">Speaker Only (Interviewer)</option>
-                            <option value="mic_only">Microphone Only (Me)</option>
-                            <option value="both">Both Speaker and Microphone</option>
+                            <option value="both">Both Speaker and Microphone (Recommended)</option>
+                            <option value="speaker_only">Speaker Only (Other Party)</option>
+                            <option value="mic_only">Microphone Only (In-room)</option>
                         </select>
+                        <div class="form-help">
+                            "Both" lets Whitsun hear what you say as well as the other party, so suggestions avoid repeating points you already made.
+                        </div>
                     </div>
                     ${
                         this.audioMode !== 'speaker_only'
                             ? html`
-                                  <div class="warning-callout">May cause unexpected behavior. Only change this if you know what you're doing.</div>
+                                  <div class="form-group">
+                                      <label class="form-label">Microphone</label>
+                                      <select class="control" .value=${this.micDeviceId} @change=${this.handleMicDeviceSelect}>
+                                          <option value="default">System Default (auto-switch)</option>
+                                          ${this.micDevices.map(
+                                              d => html`<option value=${d.deviceId} ?selected=${d.deviceId === this.micDeviceId}>${d.label}</option>`
+                                          )}
+                                      </select>
+                                      <div class="form-help">
+                                          System Default automatically follows macOS input changes mid-call. On macOS, using AirPods for both output and
+                                          input switches Bluetooth to low-bandwidth Hands-Free mode; setting AirPods as Output and the MacBook mic as
+                                          Input keeps call audio clear.
+                                      </div>
+                                  </div>
                               `
                             : ''
                     }

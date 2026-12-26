@@ -202,3 +202,20 @@ test('F6: getLastHeard joins the last run of turns and stops at an answer or a l
     m.addAssistantAnswer('', 'New answer.');
     assert.equal(m.getLastHeard(), 'there was a ranking project.', 'pressing again answers the same prompt');
 });
+
+
+test('multilingual question and request detection works for Swedish, Finnish, German, Polish without a question mark', () => {
+    const samples = [
+        'Berätta mer om er prismodell',
+        'Hur snabbt kan ni leverera detta',
+        'Kerro tarkemmin aikataulusta',
+        'Voitteko selittää tämän ratkaisun',
+        'Können Sie das genauer erklären',
+        'Wie hoch sind die Kosten pro Monat',
+        'Czy możecie wyjaśnić ten harmonogram',
+        'Jak szybko możemy zacząć wdrożenie',
+    ];
+    for (const q of samples) {
+        assert.equal(isQuestion(q), true, `expected question: ${q}`);
+    }
+});

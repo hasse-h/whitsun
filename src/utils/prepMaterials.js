@@ -18,6 +18,12 @@ const MIN_ITEM_CHARS = 200; // below this much remaining budget a truncated item
 const SUPPORTED_EXTS = ['txt', 'md', 'markdown', 'html', 'htm', 'pdf', 'docx', 'csv', 'json'];
 const AUTO_PREP_EXTS = ['md', 'txt'];
 const AUTO_PREP_ACTIVE_WINDOW_MS = 24 * 60 * 60 * 1000; // auto-enable packs modified within 24h
+const MAX_FOLDER_FILES = 40;
+const MAX_FOLDER_DEPTH = 2;
+const MAX_SOURCE_PROFILES = 12;
+const SYNC_TEXT_EXTS = new Set(['txt', 'md', 'markdown', 'html', 'htm', 'csv', 'json']);
+const SKIP_FOLDER_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'coverage', 'target', '__pycache__']);
+const sourceFolderCache = new Map(); // key: absPath:mtimeMs:size -> parsed entry
 
 function getPrepDir() {
     if (process.env.DISCUSSANT_PREP_DIR) return process.env.DISCUSSANT_PREP_DIR;
@@ -42,14 +48,27 @@ function readStore() {
             data.autoPrepOverrides && typeof data.autoPrepOverrides === 'object' && !Array.isArray(data.autoPrepOverrides)
                 ? data.autoPrepOverrides
                 : {};
+        const sourceProfiles = Array.isArray(data.sourceProfiles)
+            ? data.sourceProfiles
+                  .filter(p => p && typeof p.folderPath === 'string' && p.folderPath.trim())
+                  .map(p => ({
+                      id: typeof p.id === 'string' && p.id ? p.id : crypto.randomUUID(),
+                      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : path.basename(p.folderPath),
+                      folderPath: path.resolve(p.folderPath),
+                      lastUsedAt: typeof p.lastUsedAt === 'string' ? p.lastUsedAt : new Date(0).toISOString(),
+                  }))
+                  .slice(0, MAX_SOURCE_PROFILES)
+            : [];
         return {
             files: Array.isArray(data.files) ? data.files : [],
             notes: typeof data.notes === 'string' ? data.notes : '',
             autoPrepOverrides,
+            sourceFolder: typeof data.sourceFolder === 'string' && data.sourceFolder.trim() ? path.resolve(data.sourceFolder) : null,
+            sourceProfiles,
         };
     } catch (err) {
         if (err.code !== 'ENOENT') console.error('prepMaterials: could not read store, starting empty:', err.message);
-        return { files: [], notes: '', autoPrepOverrides: {} };
+        return { files: [], notes: '', autoPrepOverrides: {}, sourceFolder: null, sourceProfiles: [] };
     }
 }
 
@@ -358,12 +377,239 @@ function deleteAutoPrep(name) {
     });
 }
 
+
+function validateSourceFolderPath(folderPath) {
+    if (typeof folderPath !== 'string' || !folderPath.trim() || folderPath.length >= 4096) {
+        throw new Error('Source folder path must be a non-empty string');
+    }
+    const absPath = path.resolve(folderPath.trim());
+    if (isInsideAppDataDir(absPath)) {
+        throw new Error("Folders inside Whitsun's own data directory cannot be selected");
+    }
+    let stat;
+    try {
+        stat = fs.statSync(absPath);
+    } catch {
+        throw new Error('Source folder does not exist');
+    }
+    if (!stat.isDirectory()) throw new Error('Selected path is not a folder');
+    return absPath;
+}
+
+function listFolderCandidates(folderPath) {
+    if (!folderPath || isInsideAppDataDir(folderPath)) return [];
+    const rootReal = realpathOrResolve(folderPath);
+    let rootStat;
+    try {
+        rootStat = fs.statSync(rootReal);
+        if (!rootStat.isDirectory()) return [];
+    } catch {
+        return [];
+    }
+
+    const candidates = [];
+    const walk = (dir, depth) => {
+        let entries;
+        try {
+            entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+            return;
+        }
+        for (const entry of entries) {
+            const name = entry.name;
+            if (!name || name.startsWith('.')) continue;
+            const fullPath = path.join(dir, name);
+            let real;
+            try {
+                real = fs.realpathSync(fullPath);
+            } catch {
+                continue;
+            }
+            const relFromRoot = path.relative(rootReal, real);
+            if (!relFromRoot || relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) continue;
+            if (isInsideAppDataDir(real)) continue;
+
+            let stat;
+            try {
+                stat = fs.statSync(real);
+            } catch {
+                continue;
+            }
+            if (stat.isDirectory()) {
+                if (depth < MAX_FOLDER_DEPTH && !SKIP_FOLDER_DIRS.has(name)) walk(real, depth + 1);
+                continue;
+            }
+            if (!stat.isFile() || stat.size > MAX_FILE_BYTES) continue;
+            const ext = path.extname(name).slice(1).toLowerCase();
+            if (!SUPPORTED_EXTS.includes(ext)) continue;
+            candidates.push({
+                absPath: real,
+                relPath: relFromRoot.split(path.sep).join('/'),
+                name,
+                ext,
+                sizeBytes: stat.size,
+                mtimeMs: stat.mtimeMs,
+            });
+        }
+    };
+
+    walk(rootReal, 0);
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || a.relPath.localeCompare(b.relPath));
+    return candidates.slice(0, MAX_FOLDER_FILES);
+}
+
+function extractTextSync(filePath, ext) {
+    switch (ext) {
+        case 'txt':
+        case 'md':
+        case 'markdown':
+            return decodeText(fs.readFileSync(filePath));
+        case 'html':
+        case 'htm':
+            return stripHtml(decodeText(fs.readFileSync(filePath)));
+        case 'csv':
+            return decodeText(fs.readFileSync(filePath)).replace(/\r\n?/g, '\n');
+        case 'json':
+            return JSON.stringify(JSON.parse(decodeText(fs.readFileSync(filePath))));
+        default:
+            return null;
+    }
+}
+
+function cacheKeyFor(c) {
+    return `${c.absPath}:${c.mtimeMs}:${c.sizeBytes}`;
+}
+
+function readSourceFolderEntries(store = readStore()) {
+    if (!store.sourceFolder) return [];
+    const candidates = listFolderCandidates(store.sourceFolder);
+    const items = [];
+    for (const c of candidates) {
+        const key = cacheKeyFor(c);
+        const cached = sourceFolderCache.get(key);
+        if (cached) {
+            items.push(cached);
+            continue;
+        }
+        if (!SYNC_TEXT_EXTS.has(c.ext)) continue;
+        try {
+            const raw = (extractTextSync(c.absPath, c.ext) || '').replace(/\u0000/g, '').trim();
+            if (!raw) continue;
+            const { text, truncated } = truncate(raw, MAX_FILE_CHARS);
+            const entry = {
+                name: c.relPath,
+                baseName: c.name,
+                ext: c.ext,
+                path: c.absPath,
+                sizeBytes: c.sizeBytes,
+                charCount: text.length,
+                truncated,
+                mtimeMs: c.mtimeMs,
+                preview: text.slice(0, PREVIEW_CHARS),
+                _text: text,
+            };
+            sourceFolderCache.set(key, entry);
+            items.push(entry);
+        } catch {
+            // skip unreadable or malformed files
+        }
+    }
+    return items;
+}
+
+async function refreshSourceFolder(folderOverride = null) {
+    const folder = folderOverride !== null ? folderOverride : readStore().sourceFolder;
+    if (!folder) return { entries: [], errors: [] };
+    const candidates = listFolderCandidates(folder);
+    const errors = [];
+    const entries = [];
+    for (const c of candidates) {
+        const key = cacheKeyFor(c);
+        const cached = sourceFolderCache.get(key);
+        if (cached) {
+            entries.push(cached);
+            continue;
+        }
+        try {
+            const parsed = await parseFile(c.absPath);
+            const entry = {
+                name: c.relPath,
+                baseName: c.name,
+                ext: c.ext,
+                path: c.absPath,
+                sizeBytes: c.sizeBytes,
+                charCount: parsed.charCount,
+                truncated: parsed.truncated,
+                mtimeMs: c.mtimeMs,
+                preview: parsed.text.slice(0, PREVIEW_CHARS),
+                _text: parsed.text,
+            };
+            sourceFolderCache.set(key, entry);
+            entries.push(entry);
+        } catch (err) {
+            errors.push({ name: c.relPath, error: err.message });
+        }
+    }
+    return { entries, errors };
+}
+
+async function setSourceFolder(folderPath, profileName = '') {
+    const absPath = validateSourceFolderPath(folderPath);
+    const { errors } = await refreshSourceFolder(absPath);
+    return withStoreLock(() => {
+        const store = readStore();
+        store.sourceFolder = absPath;
+        const cleanName = typeof profileName === 'string' && profileName.trim() ? profileName.trim().slice(0, 80) : path.basename(absPath);
+        const existing = (store.sourceProfiles || []).find(p => p.folderPath === absPath);
+        const profile = {
+            id: existing?.id || crypto.randomUUID(),
+            name: typeof profileName === 'string' && profileName.trim() ? cleanName : existing?.name || cleanName,
+            folderPath: absPath,
+            lastUsedAt: new Date().toISOString(),
+        };
+        store.sourceProfiles = [profile, ...(store.sourceProfiles || []).filter(p => p.folderPath !== absPath)].slice(0, MAX_SOURCE_PROFILES);
+        writeStore(store);
+        return { ...summarize(store), errors };
+    });
+}
+
+function clearSourceFolder() {
+    return withStoreLock(() => {
+        const store = readStore();
+        store.sourceFolder = null;
+        writeStore(store);
+        return summarize(store);
+    });
+}
+
+function removeSourceProfile(id) {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a source profile id');
+    return withStoreLock(() => {
+        const store = readStore();
+        const target = (store.sourceProfiles || []).find(p => p.id === id);
+        store.sourceProfiles = (store.sourceProfiles || []).filter(p => p.id !== id);
+        if (target && store.sourceFolder === target.folderPath) store.sourceFolder = null;
+        writeStore(store);
+        return summarize(store);
+    });
+}
+
 function summarize(store) {
     const files = store.files.map(({ text, ...meta }) => ({ ...meta, preview: text.slice(0, PREVIEW_CHARS) }));
     const autoPrep = readAutoPrepEntries(store).map(({ _text, ...meta }) => meta);
     const autoPrepChars = autoPrep.filter(f => f.enabled).reduce((sum, f) => sum + f.charCount, 0);
-    const totalChars = store.notes.length + store.files.reduce((sum, f) => sum + f.charCount, 0) + autoPrepChars;
-    return { files, notes: store.notes, autoPrep, totalChars };
+    const sourceFolderFiles = readSourceFolderEntries(store).map(({ _text, ...meta }) => meta);
+    const sourceFolderChars = sourceFolderFiles.reduce((sum, f) => sum + f.charCount, 0);
+    const totalChars = store.notes.length + store.files.reduce((sum, f) => sum + f.charCount, 0) + autoPrepChars + sourceFolderChars;
+    return {
+        files,
+        notes: store.notes,
+        autoPrep,
+        sourceFolder: store.sourceFolder || null,
+        sourceFolderFiles,
+        sourceProfiles: store.sourceProfiles || [],
+        totalChars,
+    };
 }
 
 function getState() {
@@ -405,7 +651,13 @@ function removeFile(id) {
 function clearAll() {
     return withStoreLock(() => {
         const existing = readStore();
-        const store = { files: [], notes: '', autoPrepOverrides: existing.autoPrepOverrides || {} };
+        const store = {
+            files: [],
+            notes: '',
+            autoPrepOverrides: existing.autoPrepOverrides || {},
+            sourceFolder: null,
+            sourceProfiles: existing.sourceProfiles || [],
+        };
         writeStore(store);
         return summarize(store);
     });
@@ -427,6 +679,9 @@ function promptItems(store = readStore()) {
     for (const f of store.files) items.push({ name: f.name, text: f.text });
     for (const f of readAutoPrepEntries(store)) {
         if (f.enabled) items.push({ name: f.name, text: f._text });
+    }
+    for (const f of readSourceFolderEntries(store)) {
+        items.push({ name: f.name, text: f._text });
     }
     return items;
 }
@@ -529,7 +784,39 @@ function registerPrepIpcHandlers(ipcMain, dialog, { getParentWindow = parentWind
 
     ipcMain.handle(
         'prep:get-state',
-        wrap(() => getState())
+        wrap(async () => {
+            await refreshSourceFolder();
+            return getState();
+        })
+    );
+
+    ipcMain.handle(
+        'prep:pick-source-folder',
+        guard(async event => {
+            const options = {
+                title: 'Choose source folder for this call',
+                properties: ['openDirectory'],
+            };
+            const parent = getParentWindow(event);
+            const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
+            if (result.canceled || !result.filePaths.length) return { ...getState(), errors: [] };
+            return setSourceFolder(result.filePaths[0]);
+        })
+    );
+
+    ipcMain.handle(
+        'prep:set-source-folder',
+        wrap((folderPath, profileName) => setSourceFolder(folderPath, profileName))
+    );
+
+    ipcMain.handle(
+        'prep:clear-source-folder',
+        wrap(() => clearSourceFolder())
+    );
+
+    ipcMain.handle(
+        'prep:remove-source-profile',
+        wrap(id => removeSourceProfile(id))
     );
 
     ipcMain.handle(
@@ -688,6 +975,9 @@ function registerPrepIpcHandlers(ipcMain, dialog, { getParentWindow = parentWind
 module.exports = {
     MAX_FILE_CHARS,
     MAX_TOTAL_CHARS,
+    MAX_FOLDER_FILES,
+    MAX_FOLDER_DEPTH,
+    MAX_SOURCE_PROFILES,
     SUPPORTED_EXTS,
     AUTO_PREP_ACTIVE_WINDOW_MS,
     AUTO_PREP_EXTS,
@@ -701,6 +991,10 @@ module.exports = {
     removeFile,
     clearAll,
     setNotes,
+    setSourceFolder,
+    clearSourceFolder,
+    removeSourceProfile,
+    refreshSourceFolder,
     getState,
     getPrepContextForPrompt,
     getGlossarySources,

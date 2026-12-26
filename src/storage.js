@@ -30,7 +30,8 @@ const DEFAULT_PREFERENCES = {
     advancedMode: false,
     answerChatQuestions: true,
     preventDisplaySleep: true, // keep the display awake during a live session
-    audioMode: 'speaker_only',
+    audioMode: 'both', // hear the other party and the user, so answers fit what the user has already said
+    micDeviceId: 'default', // 'default' follows the system microphone, also when it changes during a session
     fontSize: 20,
     googleSearchEnabled: false,
     localLlmModel: 'unsloth/Qwen3.5-4B-GGUF:Q4_K_M',

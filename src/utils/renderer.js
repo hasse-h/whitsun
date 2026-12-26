@@ -142,12 +142,194 @@ ipc.on('update-status', (event, status) => {
 });
 
 const AUDIO_MODES = ['speaker_only', 'mic_only', 'both'];
+const DEFAULT_AUDIO_MODE = 'both';
 const MIC_UNAVAILABLE_WARNING = 'Microphone unavailable; only the other party is being transcribed';
+const DEVICE_CHANGE_DEBOUNCE_MS = 200;
 
 // stopCapture() bumps this; a startCapture() still waiting on a picker or permission prompt then releases what it
 // gets instead of leaving the mic or loopback stream running with nobody to stop it.
 let captureGeneration = 0;
+let activeMic = null; // live microphone controller for seamless mid-call device switching
 const stopTracks = stream => stream && stream.getTracks().forEach(track => track.stop());
+
+function micAudioConstraints(deviceId) {
+    const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    if (deviceId && deviceId !== 'default') base.deviceId = { ideal: deviceId };
+    return { audio: base, video: false };
+}
+
+async function getDefaultMicDescriptor() {
+    if (!navigator.mediaDevices?.enumerateDevices) return null;
+    try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const inputs = devices.filter(d => d && d.kind === 'audioinput');
+        if (!inputs.length) return null;
+        const def = inputs.find(d => d.deviceId === 'default') || inputs[0];
+        return { deviceId: def.deviceId || '', groupId: def.groupId || '', label: def.label || '' };
+    } catch {
+        return null;
+    }
+}
+
+function trackDescriptor(track, defaultDesc) {
+    const settings = track?.getSettings?.() || {};
+    return {
+        deviceId: settings.deviceId || '',
+        groupId: settings.groupId || defaultDesc?.groupId || '',
+        label: track?.label || defaultDesc?.label || '',
+        defaultGroupId: defaultDesc?.groupId || '',
+        defaultLabel: defaultDesc?.label || '',
+    };
+}
+
+function defaultMicChanged(prev, next) {
+    if (!next) return false;
+    if (!prev) return true;
+    if (next.groupId && prev.defaultGroupId && next.groupId !== prev.defaultGroupId) return true;
+    if (next.label && prev.defaultLabel && next.label !== prev.defaultLabel) return true;
+    if (next.groupId && prev.groupId && next.groupId !== prev.groupId) return true;
+    if (next.label && prev.label && next.label !== prev.label) return true;
+    return false;
+}
+
+function detachMicTrackListener(mic) {
+    if (!mic?.track || !mic.onTrackEnded) return;
+    if (typeof mic.track.removeEventListener === 'function') {
+        mic.track.removeEventListener('ended', mic.onTrackEnded);
+    } else if (mic.track.onended === mic.onTrackEnded) {
+        mic.track.onended = null;
+    }
+    mic.onTrackEnded = null;
+}
+
+function attachMicTrackListener(mic, stream) {
+    detachMicTrackListener(mic);
+    const track = stream?.getAudioTracks?.()[0] || null;
+    mic.track = track;
+    if (!track) return;
+    const handler = () => {
+        if (activeMic !== mic || mic.generation !== captureGeneration) return;
+        swapActiveMic(mic.deviceId, 'ended').catch(() => {});
+    };
+    mic.onTrackEnded = handler;
+    if (typeof track.addEventListener === 'function') {
+        track.addEventListener('ended', handler);
+    } else {
+        track.onended = handler;
+    }
+}
+
+function teardownActiveMic() {
+    const mic = activeMic;
+    activeMic = null;
+    if (!mic) return;
+    if (mic.debounceTimer) clearTimeout(mic.debounceTimer);
+    detachMicTrackListener(mic);
+    if (mic.onDeviceChange && typeof navigator.mediaDevices?.removeEventListener === 'function') {
+        navigator.mediaDevices.removeEventListener('devicechange', mic.onDeviceChange);
+    }
+}
+
+// Seamlessly swaps the microphone MediaStream inside the active AudioContext/ScriptProcessor without stopping capture or STT.
+async function swapActiveMic(targetDeviceId, reason = 'switch') {
+    const mic = activeMic;
+    if (!mic || mic.generation !== captureGeneration) return { success: false, error: 'No active microphone capture' };
+    if (mic.switching) {
+        mic.pendingSwap = { targetDeviceId, reason };
+        return { success: true, queued: true };
+    }
+    mic.switching = true;
+    const desiredId = targetDeviceId || 'default';
+    try {
+        let nextStream;
+        let effectiveId = desiredId;
+        try {
+            nextStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints(desiredId));
+        } catch (err) {
+            if (desiredId !== 'default') {
+                effectiveId = 'default';
+                nextStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints('default'));
+            } else {
+                throw err;
+            }
+        }
+        if (activeMic !== mic || mic.generation !== captureGeneration) {
+            stopTracks(nextStream);
+            return { success: false, cancelled: true };
+        }
+        mic.deviceId = effectiveId;
+        mic.capture.replaceStream(nextStream);
+        attachMicTrackListener(mic, nextStream);
+        const defaultDesc = await getDefaultMicDescriptor();
+        if (activeMic === mic && mic.generation === captureGeneration) {
+            mic.descriptor = trackDescriptor(mic.track, defaultDesc);
+        }
+        const label = mic.track?.label || (effectiveId === 'default' ? 'System Default' : effectiveId);
+        console.log(`Microphone switched (${reason}): ${label}`);
+        return { success: true, deviceId: effectiveId, label };
+    } catch (err) {
+        console.warn(`Live microphone switch (${reason}) failed:`, err);
+        return { success: false, error: err.message };
+    } finally {
+        mic.switching = false;
+        if (mic.pendingSwap && activeMic === mic && mic.generation === captureGeneration) {
+            const next = mic.pendingSwap;
+            mic.pendingSwap = null;
+            swapActiveMic(next.targetDeviceId, next.reason).catch(() => {});
+        }
+    }
+}
+
+async function setupActiveMic(micCapture, deviceId, generation) {
+    teardownActiveMic();
+    const mic = {
+        capture: micCapture,
+        deviceId: deviceId || 'default',
+        generation,
+        track: null,
+        descriptor: null,
+        onTrackEnded: null,
+        onDeviceChange: null,
+        debounceTimer: null,
+        switching: false,
+        pendingSwap: null,
+    };
+    activeMic = mic;
+    attachMicTrackListener(mic, micCapture.stream);
+    const defaultDesc = await getDefaultMicDescriptor();
+    if (activeMic !== mic || mic.generation !== captureGeneration) return;
+    mic.descriptor = trackDescriptor(mic.track, defaultDesc);
+
+    const handleDeviceChange = () => {
+        if (activeMic !== mic || mic.generation !== captureGeneration) return;
+        if (mic.debounceTimer) clearTimeout(mic.debounceTimer);
+        mic.debounceTimer = setTimeout(async () => {
+            mic.debounceTimer = null;
+            if (activeMic !== mic || mic.generation !== captureGeneration) return;
+            const trackEnded = mic.track?.readyState === 'ended';
+            if (mic.deviceId === 'default') {
+                const nextDefault = await getDefaultMicDescriptor();
+                if (activeMic !== mic || mic.generation !== captureGeneration) return;
+                if (trackEnded || defaultMicChanged(mic.descriptor, nextDefault)) {
+                    await swapActiveMic('default', 'devicechange');
+                }
+            } else if (trackEnded) {
+                await swapActiveMic(mic.deviceId, 'devicechange');
+            }
+        }, DEVICE_CHANGE_DEBOUNCE_MS);
+    };
+    mic.onDeviceChange = handleDeviceChange;
+    if (typeof navigator.mediaDevices?.addEventListener === 'function') {
+        navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange);
+    }
+}
+
+async function switchMicDevice(deviceId = 'default') {
+    const nextId = typeof deviceId === 'string' && deviceId.trim() ? deviceId.trim() : 'default';
+    preferencesCache = { ...preferencesCache, micDeviceId: nextId };
+    if (!activeMic) return { success: true, deviceId: nextId, active: false };
+    return swapActiveMic(nextId, 'user');
+}
 
 // Audio only: honours audioMode and never asks for screen recording. On any failure everything started so far
 // (including SystemAudioDump) is stopped again. Resolves { success, error?, warning?, cancelled? }.
@@ -158,7 +340,8 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
     const cancelledResult = { success: false, cancelled: true, error: 'Audio capture was cancelled' };
     await loadPreferencesCache();
     if (cancelled()) return cancelledResult;
-    const audioMode = AUDIO_MODES.includes(preferencesCache.audioMode) ? preferencesCache.audioMode : 'speaker_only';
+    const audioMode = AUDIO_MODES.includes(preferencesCache.audioMode) ? preferencesCache.audioMode : DEFAULT_AUDIO_MODE;
+    const micDeviceId = typeof preferencesCache.micDeviceId === 'string' && preferencesCache.micDeviceId.trim() ? preferencesCache.micDeviceId.trim() : 'default';
     let warning = null;
 
     try {
@@ -188,15 +371,25 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
 
         if (audioMode !== 'speaker_only') {
             try {
-                const micStream = await navigator.mediaDevices.getUserMedia({
-                    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-                    video: false,
-                });
+                let effectiveMicId = micDeviceId;
+                let micStream;
+                try {
+                    micStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints(micDeviceId));
+                } catch (firstErr) {
+                    if (micDeviceId !== 'default') {
+                        effectiveMicId = 'default';
+                        micStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints('default'));
+                    } else {
+                        throw firstErr;
+                    }
+                }
                 if (cancelled()) {
                     stopTracks(micStream);
                     return cancelledResult;
                 }
-                captures.push(streamPcmToMain(micStream, 'send-mic-audio-content'));
+                const micCapture = streamPcmToMain(micStream, 'send-mic-audio-content');
+                captures.push(micCapture);
+                await setupActiveMic(micCapture, effectiveMicId, generation);
             } catch (micError) {
                 if (audioMode === 'mic_only') throw new Error('Microphone access failed: ' + micError.message);
                 console.warn('Microphone unavailable; continuing with system audio only:', micError);
@@ -216,10 +409,11 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
 // 16 kHz mono PCM16 in 100 ms chunks to the main process, which routes it by audioMode.
 function streamPcmToMain(stream, channel) {
     const ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
-    const source = ctx.createMediaStreamSource(stream);
+    let source = ctx.createMediaStreamSource(stream);
     const processor = ctx.createScriptProcessor(BUFFER_SIZE, 1, 1);
     const samplesPerChunk = SAMPLE_RATE * AUDIO_CHUNK_DURATION;
     let pending = [];
+    let currentStream = stream;
 
     processor.onaudioprocess = e => {
         pending.push(...e.inputBuffer.getChannelData(0));
@@ -234,7 +428,25 @@ function streamPcmToMain(stream, channel) {
 
     source.connect(processor);
     processor.connect(ctx.destination);
-    return { ctx, processor, stream };
+    return {
+        ctx,
+        processor,
+        get stream() {
+            return currentStream;
+        },
+        replaceStream(nextStream) {
+            const prevSource = source;
+            const prevStream = currentStream;
+            const nextSource = ctx.createMediaStreamSource(nextStream);
+            nextSource.connect(processor);
+            try {
+                prevSource.disconnect();
+            } catch {}
+            source = nextSource;
+            currentStream = nextStream;
+            stopTracks(prevStream);
+        },
+    };
 }
 
 // Screen capture is requested only here, when the user explicitly asks for a screenshot analysis.
@@ -366,6 +578,7 @@ window.captureManualScreenshot = captureManualScreenshot;
 
 function stopCapture() {
     captureGeneration++;
+    teardownActiveMic();
     for (const { ctx, processor, stream } of captures) {
         processor.onaudioprocess = null;
         processor.disconnect();
@@ -779,6 +992,7 @@ const cheatingDaddy = {
     initializeVertex,
     startCapture,
     stopCapture,
+    switchMicDevice,
     sendTextMessage,
     handleShortcut,
 

@@ -48,3 +48,21 @@ test('F4/F8: both profiles carry the maths check, My facts and suggestion rules'
         assert.match(p, /"suggested, possibly not spoken" are your own earlier suggestions/);
     }
 });
+
+
+test('General Call profile supports any language, matches question language, keeps Nordic English, and tailors to user speech', () => {
+    const p = getSystemPrompt('general_call', '', false, '');
+    assert.match(p, /same language/i);
+    assert.match(p, /European\/Nordic English/);
+    assert.match(p, /\[NO_RESPONSE\]/);
+    assert.match(p, /\[User\]:/);
+    assert.match(p, /not repeat|already made|already said/i);
+});
+
+test('Technical Interview profiles also instruct tailoring answers to what the user has already said', () => {
+    for (const profile of ['discussant', 'interview']) {
+        const p = getSystemPrompt(profile, '', false, '');
+        assert.match(p, /\[User\]:/);
+        assert.match(p, /not repeat|already made|already said/i);
+    }
+});

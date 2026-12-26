@@ -68,11 +68,11 @@ global.geminiSessionRef = { current: null };
 
 const pcm = v => Buffer.alloc(3200, v); // 100 ms of 16 kHz PCM16
 
-test('double start shares one in-flight start and opens a single Live socket (M2)', async () => {
+test('double start shares one in-flight start and opens one session pair in default both mode (M2)', async () => {
     const [a, b] = await Promise.all([gemini.initializeVertexSession({ prepContext: '' }), gemini.initializeVertexSession({ prepContext: '' })]);
     assert.deepEqual(a, { success: true });
     assert.equal(b, a);
-    assert.equal(live.connects, 1);
+    assert.equal(live.connects, 2, 'one primary + one mic socket, never doubled');
     assert.equal(global.geminiSessionRef.current, live.sessions[0]);
 });
 
@@ -118,8 +118,9 @@ test('a session that closes before the swap is not reported as reconnected (H5)'
     assert.equal(global.geminiSessionRef.current.__closed, false);
 });
 
-test('mic_only drops system audio; speaker_only drops mic audio (H3)', () => {
-    // Current session runs with the default audioMode (speaker_only).
+test('mic_only drops system audio; speaker_only drops mic audio (H3)', async () => {
+    const r = await gemini.initializeVertexSession({ prepContext: '', audioMode: 'speaker_only' });
+    assert.equal(r.success, true);
     assert.equal(gemini.routeAudio('mic', pcm(9)), false);
     assert.equal(gemini.routeAudio('system', pcm(9)), true);
 });
@@ -186,8 +187,8 @@ const waitFor = async (cond, ms = 1000) => {
 test('C9: audio mode is validated against the three known values', () => {
     assert.equal(gemini.resolveAudioMode('both', 'mic_only'), 'both');
     assert.equal(gemini.resolveAudioMode(undefined, 'mic_only'), 'mic_only');
-    assert.equal(gemini.resolveAudioMode('bogus', 'bogus'), 'speaker_only');
-    assert.equal(gemini.resolveAudioMode(undefined, undefined), 'speaker_only');
+    assert.equal(gemini.resolveAudioMode('bogus', 'bogus'), 'both');
+    assert.equal(gemini.resolveAudioMode(undefined, undefined), 'both');
 });
 
 test('C9: a failed microphone session in both mode is reported to the user, not just logged', async () => {
@@ -295,7 +296,7 @@ test('A4: Live mode keeps speech that got no answer as an unanswered turn', asyn
     storage.updatePreference('vertexMode', 'live');
     live.delayMs = 5;
     assert.equal((await gemini.initializeVertexSession({ prepContext: '' })).success, true);
-    const onmessage = live.sessions.at(-1).callbacks.onmessage;
+    const onmessage = global.geminiSessionRef.current.callbacks.onmessage;
     const turns = () => sent.filter(([ch]) => ch === 'save-conversation-turn').map(([, d]) => d.turn);
     sent.length = 0;
 
@@ -324,7 +325,7 @@ test('A4: Live mode keeps speech that got no answer as an unanswered turn', asyn
 });
 
 test('B5: Live mode flushes a short held answer at the end of the turn', async () => {
-    const onmessage = live.sessions.at(-1).callbacks.onmessage;
+    const onmessage = global.geminiSessionRef.current.callbacks.onmessage;
     sent.length = 0;
     onmessage({ serverContent: { inputTranscription: { text: 'Is it free?' } } });
     onmessage({ serverContent: { modelTurn: { parts: [{ text: 'No' }] } } });
@@ -367,7 +368,7 @@ async function startCascade() {
     live.delayMs = 5;
     assert.equal((await gemini.initializeVertexSession({ prepContext: '' })).success, true);
     sent.length = 0;
-    return live.sessions.at(-1);
+    return global.geminiSessionRef.current;
 }
 
 test('F7: a scheduled reconnect waits for the end of the sentence', async () => {
@@ -620,4 +621,37 @@ test('round 4: the audio offset of a finished sentence decides what is still unh
 test.after(() => {
     global.geminiSessionRef.current?.close();
     fs.rmSync(process.env.DISCUSSANT_CONFIG_DIR, { recursive: true, force: true });
+});
+
+
+test('default audioMode is both: primary and mic channels open automatically, and mic turns feed both interview and general_call prompts', async () => {
+    storage.updatePreference('vertexMode', 'cascade');
+    storage.updatePreference('audioMode', 'both');
+    for (const profile of ['discussant', 'general_call']) {
+        const before = live.connects;
+        const r = await gemini.initializeVertexSession({ prepContext: '', profile, language: 'auto' });
+        assert.equal(r.success, true);
+        assert.equal(live.connects - before, 2, `${profile} opens primary + mic STT sessions by default`);
+        const [, mic] = live.sessions.slice(-2);
+        const [primaryCfg, micCfg] = live.configs.slice(-2);
+        assert.equal(primaryCfg.inputAudioTranscription?.languageCodes, undefined);
+        assert.equal(micCfg.inputAudioTranscription?.languageCodes, undefined);
+        mic.callbacks.onmessage(heard('Jag nämnde redan att leveranstiden är fyra veckor.'));
+        mic.callbacks.onmessage({ serverContent: { generationComplete: true } });
+        const transcript = discussionMemory.buildTranscript();
+        assert.match(transcript, /\[User\]: Jag nämnde redan att leveranstiden är fyra veckor\./);
+        gemini.closeVertexSessions();
+    }
+});
+
+test('native Live mode omits speechConfig when language is auto or profile is general_call', async () => {
+    storage.updatePreference('vertexMode', 'live');
+    storage.updatePreference('vertexModel', 'gemini-3.8-native-audio');
+    const r = await gemini.initializeVertexSession({ prepContext: '', profile: 'general_call', language: 'auto', audioMode: 'speaker_only' });
+    assert.equal(r.success, true);
+    const cfg = live.configs.at(-1);
+    assert.equal(cfg.speechConfig, undefined, 'auto must never be sent as a languageCode');
+    gemini.closeVertexSessions();
+    storage.updatePreference('vertexModel', 'gemini-3.8-live');
+    storage.updatePreference('vertexMode', 'cascade');
 });

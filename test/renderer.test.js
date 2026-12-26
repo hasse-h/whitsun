@@ -146,12 +146,12 @@ test('C1: a cancelled or denied picker is reported as a failure the caller can a
     assert.match((await noAudio.daddy.startCapture()).error, /No system audio was shared/);
 });
 
-test('C9: an unknown stored audio mode behaves as speaker_only (no microphone), like the main process', async () => {
+test('C9: an unknown stored audio mode falls back to both (speaker + microphone), like the main process', async () => {
     const r = loadRenderer({ platform: 'linux', prefs: { audioMode: 'bogus' } });
     r.media.getDisplayMedia = async () => fakeStream();
     r.media.getUserMedia = async () => fakeStream({ video: false });
     assert.deepEqual(plain(await r.daddy.startCapture()), { success: true });
-    assert.equal(r.media.micCalls, 0);
+    assert.equal(r.media.micCalls, 1);
     r.daddy.stopCapture();
 });
 
@@ -262,4 +262,96 @@ test('a session that could not be written is logged as an error, not as saved', 
     await listeners['save-conversation-turn']({}, { sessionId: '1', fullHistory: [] });
     assert.ok(logs.some(([level, text]) => level === 'error' && /disk full/.test(text)));
     assert.ok(!logs.some(([, text]) => /saved/.test(text)));
+});
+
+
+test('automatic live mic switching: devicechange swaps default microphone mid-call without stopping capture', async () => {
+    const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'mic_only', micDeviceId: 'default' } });
+    const listeners = new Map();
+    let currentDefault = { deviceId: 'default', kind: 'audioinput', groupId: 'g-mac', label: 'Default - MacBook Pro Microphone' };
+    const streams = [];
+    r.sandbox.navigator.mediaDevices.enumerateDevices = async () => [currentDefault];
+    r.sandbox.navigator.mediaDevices.addEventListener = (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+    };
+    r.sandbox.navigator.mediaDevices.removeEventListener = (ev, fn) => listeners.get(ev)?.delete(fn);
+    r.media.getUserMedia = async () => {
+        const track = {
+            kind: 'audio',
+            readyState: 'live',
+            label: currentDefault.label,
+            stopped: false,
+            getSettings: () => ({ deviceId: currentDefault.deviceId, groupId: currentDefault.groupId }),
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            stop() {
+                this.stopped = true;
+                this.readyState = 'ended';
+            },
+        };
+        const stream = { getTracks: () => [track], getAudioTracks: () => [track], getVideoTracks: () => [] };
+        streams.push({ stream, track });
+        return stream;
+    };
+
+    const res = plain(await r.daddy.startCapture());
+    assert.equal(res.success, true);
+    assert.equal(streams.length, 1);
+    assert.equal(streams[0].track.stopped, false);
+
+    // Simulate AirPods becoming the macOS default input mid-call
+    currentDefault = { deviceId: 'default', kind: 'audioinput', groupId: 'g-airpods', label: 'Default - AirPods Pro' };
+    for (const fn of listeners.get('devicechange') || []) fn();
+    await new Promise(resolve => setTimeout(resolve, 260));
+
+    assert.equal(streams.length, 2, 'acquired new stream on default device change');
+    assert.equal(streams[0].track.stopped, true, 'old mic track was cleanly stopped');
+    assert.equal(streams[1].track.stopped, false, 'new AirPods mic track is live');
+
+    r.daddy.stopCapture();
+    assert.equal(streams[1].track.stopped, true);
+    assert.equal(listeners.get('devicechange')?.size || 0, 0, 'devicechange listener removed on stopCapture');
+});
+
+test('automatic live mic switching: track ended re-acquires microphone mid-call and falls back to default if pinned device fails', async () => {
+    const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'mic_only', micDeviceId: 'airpods-id' } });
+    let failPinned = false;
+    const endedHandlers = [];
+    const constraintsSeen = [];
+    r.media.getUserMedia = async constraints => {
+        constraintsSeen.push(constraints);
+        if (failPinned && constraints?.audio?.deviceId?.ideal === 'airpods-id') {
+            throw new Error('Device disconnected');
+        }
+        const track = {
+            kind: 'audio',
+            readyState: 'live',
+            label: constraints?.audio?.deviceId ? 'AirPods Pro' : 'MacBook Pro Microphone',
+            stopped: false,
+            getSettings: () => ({ deviceId: constraints?.audio?.deviceId?.ideal || 'default', groupId: 'g1' }),
+            addEventListener: (ev, fn) => {
+                if (ev === 'ended') endedHandlers.push(fn);
+            },
+            removeEventListener: () => {},
+            stop() {
+                this.stopped = true;
+                this.readyState = 'ended';
+            },
+        };
+        return { getTracks: () => [track], getAudioTracks: () => [track], getVideoTracks: () => [] };
+    };
+
+    const res = plain(await r.daddy.startCapture());
+    assert.equal(res.success, true);
+    assert.equal(constraintsSeen[0].audio.deviceId.ideal, 'airpods-id');
+
+    // Pinned AirPods disconnect mid-call -> track 'ended' fires -> falls back to default mic
+    failPinned = true;
+    endedHandlers[0]();
+    await new Promise(resolve => setTimeout(resolve, 30));
+
+    assert.equal(constraintsSeen.length, 3, 'tried pinned id, then fell back to system default');
+    assert.equal(constraintsSeen[2].audio.deviceId, undefined, 'fallback uses system default constraints');
+    r.daddy.stopCapture();
 });

@@ -672,6 +672,8 @@ export class CheatingDaddyApp extends LitElement {
                         .onStart=${() => this.handleStart()}
                         .isInitializing=${Boolean(this._starting)}
                         .startError=${this._startError || ''}
+                        .selectedProfile=${this.selectedProfile}
+                        .onProfileChange=${p => this.handleProfileChange(p)}
                         .onOpenAiSettings=${() => this.navigate('ai-customize')}
                     ></main-view>
                 `;
@@ -861,6 +863,7 @@ export class CheatingDaddyApp extends LitElement {
 
         const profileLabels = {
             discussant: 'Meeting Q&A',
+            general_call: 'General Call',
             interview: 'Interview',
             sales: 'Sales Call',
             meeting: 'Meeting',

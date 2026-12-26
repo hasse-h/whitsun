@@ -1,7 +1,9 @@
 // Running memory of the whole meeting: transcript, Q&A pairs, and a budgeted reconnect context.
 // shortcut: summary is extractive (truncated earlier turns), not LLM-written; upgrade if long meetings need better recall.
 
-// English-only gate (owner preference). Auxiliary verbs count only when a subject follows ("Do you...", "Have you..."),
+const { asksInOtherLanguage, isSmallTalkInOtherLanguage } = require('./multilingualQuestions');
+
+// The English rules; the other languages are in multilingualQuestions.js. Auxiliary verbs count only when a subject follows ("Do you...", "Have you..."),
 // so imperatives and fillers ("Do not worry", "Will do", "May be") stay statements.
 const WH_START = /^(who|what|when|where|why|how|which|whose|whom)\b/i;
 const AUX_START =
@@ -69,7 +71,8 @@ const isSocialClause = clause =>
     CHECK_IN.test(clause) ||
     (SOCIAL.test(clause) && clause.trim().split(/\s+/).length <= MAX_SOCIAL_WORDS) ||
     SOCIAL_TALK.test(clause) ||
-    GREETING.test(clause);
+    GREETING.test(clause) ||
+    isSmallTalkInOtherLanguage(clause);
 
 // A whole turn of small talk: nothing in it is about the meeting's subject. One other clause makes it a normal turn.
 function isSmallTalkTurn(text) {
@@ -87,7 +90,7 @@ function isSmallTalkTurn(text) {
     return social > 0;
 }
 
-const isSmallTalk = clause => SOCIAL.test(clause) || CHECK_IN.test(clause);
+const isSmallTalk = clause => SOCIAL.test(clause) || CHECK_IN.test(clause) || isSmallTalkInOtherLanguage(clause);
 
 function isQuestionClause(clause) {
     let t = clause.trim();
@@ -102,7 +105,7 @@ function isQuestionClause(clause) {
 // A turn is a question if any clause is ("Have a good one, but what about pricing?").
 function isQuestion(text) {
     const t = (text || '').replace(/[\u2018\u2019]/g, "'");
-    return t.split(/(?<=[,;.!?])\s+/).some(isQuestionClause);
+    return t.split(/(?<=[,;.!?])\s+/).some(isQuestionClause) || (!isSmallTalkTurn(t) && asksInOtherLanguage(t));
 }
 
 // Speech recognition starts every sentence with a capital, so a lowercase start means the beginning was not heard

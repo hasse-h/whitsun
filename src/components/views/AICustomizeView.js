@@ -416,6 +416,7 @@ export class AICustomizeView extends LitElement {
     render() {
         const profiles = [
             { value: 'discussant', label: 'Meeting Q&A (Whitsun)' },
+            { value: 'general_call', label: 'General Call (Multilingual)' },
             { value: 'interview', label: 'Job Interview' },
             { value: 'sales', label: 'Sales Call' },
             { value: 'meeting', label: 'Business Meeting' },

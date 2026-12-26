@@ -61,7 +61,7 @@ const waitFor = async cond => {
     assert.ok(cond(), 'condition not reached in time');
 };
 const turns = () => sent.filter(([ch]) => ch === 'save-conversation-turn').map(([, d]) => d.turn);
-const say = message => vertex.sessions.at(-1).callbacks.onmessage(message);
+const say = message => global.geminiSessionRef.current.callbacks.onmessage(message);
 const interim = text => say({ serverContent: { interimInputTranscription: { text } } });
 const final = text => {
     say({ serverContent: { inputTranscription: { text } } });
@@ -122,7 +122,8 @@ test('a server that refuses the name hints still gives a working session', async
     vertex.refuseVocabulary = true;
     const before = vertex.configs.length;
     await start();
-    assert.equal(vertex.configs.length, before + 2);
+    // Primary STT tries with vocabulary (refused) then without (2), then mic STT connects without vocabulary (1) -> 3 configs in default 'both' mode
+    assert.equal(vertex.configs.length, before + 3);
     assert.deepEqual(vertex.configs.at(-1).inputAudioTranscription, {});
 });
 
