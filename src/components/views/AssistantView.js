@@ -598,7 +598,12 @@ export class AssistantView extends LitElement {
     }
 
     getCurrentResponse() {
-        const profileNames = this.getProfileNames();
+        const profileNames = {
+            ...this.getProfileNames(),
+            discussant: 'Technical Interview',
+            interview: 'Technical Interview',
+            general_call: 'call',
+        };
         if (this.responses.length > 0 && this.currentResponseIndex >= 0) return this.responses[this.currentResponseIndex];
         return this._isThinking() ? 'Thinking…' : `Listening to your ${profileNames[this.selectedProfile] || 'session'}...`;
     }
@@ -774,7 +779,10 @@ export class AssistantView extends LitElement {
             this.updateResponseContent();
             // Every answer starts at its headline and stays where the reader is; streaming never scrolls it away.
             if (changedProperties.has('currentResponseIndex')) this.scrollToTop();
-        } else if (changedProperties.has('statusText') && (!this.responses.length || this._diagramUnfinished)) {
+        } else if (
+            (changedProperties.has('statusText') && (!this.responses.length || this._diagramUnfinished)) ||
+            (changedProperties.has('selectedProfile') && !this.responses.length)
+        ) {
             this.updateResponseContent(); // the placeholder text, or a diagram whose answer ended before its closing fence
         }
     }

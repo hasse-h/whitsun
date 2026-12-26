@@ -473,3 +473,29 @@ test('connection notices have their own chip: "Thinking…" and "Skipped" stay, 
         assert.equal(app.connectionNotice !== '', isConnectionStatus(s), s);
     }
 });
+
+test('listening placeholder names the selected mode and updates when the mode changes', async () => {
+    const { AssistantView } = await load('views/AssistantView.js');
+    const view = instance(AssistantView, { responses: [], currentResponseIndex: -1, statusText: '' });
+    for (const [profile, expected] of [
+        ['discussant', 'Listening to your Technical Interview...'],
+        ['interview', 'Listening to your Technical Interview...'],
+        ['general_call', 'Listening to your call...'],
+        ['sales', 'Listening to your Sales Call...'],
+        ['unknown', 'Listening to your session...'],
+    ]) {
+        view.selectedProfile = profile;
+        assert.equal(view.getCurrentResponse(), expected);
+    }
+    let updates = 0;
+    view.updateResponseContent = () => updates++;
+    AssistantView.prototype.updated.call(view, new Map([['selectedProfile', 'discussant']]));
+    assert.equal(updates, 1);
+    view.statusText = 'Thinking…';
+    assert.equal(view.getCurrentResponse(), 'Thinking…');
+    view.responses = ['Existing answer'];
+    view.currentResponseIndex = 0;
+    assert.equal(view.getCurrentResponse(), 'Existing answer');
+    AssistantView.prototype.updated.call(view, new Map([['selectedProfile', 'general_call']]));
+    assert.equal(updates, 1, 'changing the mode must not rerender an existing answer');
+});
