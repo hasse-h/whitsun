@@ -299,6 +299,7 @@ export class PrepMaterialsPanel extends LitElement {
         this._error = '';
         this._notesTimer = null;
         this._notesSaving = null;
+        this._applyingPreset = null;
         this._notesVersion = 0;
         this._errorTimer = null;
         this._onWindowFocus = () => this._refreshAutoPrep();
@@ -307,6 +308,7 @@ export class PrepMaterialsPanel extends LitElement {
             if (!Array.isArray(e.detail?.pending)) return;
             const save = this._pendingNotesSave();
             if (save) e.detail.pending.push(save);
+            if (this._applyingPreset) e.detail.pending.push(this._applyingPreset);
         };
     }
 
@@ -461,16 +463,26 @@ export class PrepMaterialsPanel extends LitElement {
             this._selectedPresetId = '';
             return;
         }
-        const data = await this._call('prep:apply-preset', id);
-        if (!data) {
-            this._selectedPresetId = '';
-            const select = this.shadowRoot?.querySelector('.preset-select');
-            if (select) select.value = '';
-            return;
-        }
-        this._selectedPresetId = id;
-        if (data.mode) {
-            this.dispatchEvent(new CustomEvent('mode-change', { detail: { mode: data.mode }, bubbles: true, composed: true }));
+        const applyPromise = (async () => {
+            const data = await this._call('prep:apply-preset', id);
+            if (!data) {
+                this._selectedPresetId = '';
+                const select = this.shadowRoot?.querySelector('.preset-select');
+                if (select) select.value = '';
+                return;
+            }
+            this._selectedPresetId = id;
+            if (data.mode) {
+                this.dispatchEvent(new CustomEvent('mode-change', { detail: { mode: data.mode }, bubbles: true, composed: true }));
+            }
+        })();
+        this._applyingPreset = applyPromise;
+        try {
+            await applyPromise;
+        } finally {
+            if (this._applyingPreset === applyPromise) {
+                this._applyingPreset = null;
+            }
         }
     }
 
@@ -635,7 +647,7 @@ export class PrepMaterialsPanel extends LitElement {
                     @change=${e => this._onToggleFolder(folder.id, e)}
                     aria-label="Enable ${folder.name}"
                 />
-                <span class="source-name" title=${folder.path}>${folder.name} (${activeFiles.length}/${(folder.files || []).length})</span>
+                <span class="source-name" title=${folder.path}>${folder.name}${folder.enabled ? ` (${activeFiles.length}/${(folder.files || []).length})` : ''}</span>
                 <span class="source-meta">${formatChars(chars)}</span>
                 <button type="button" class="icon-btn" title="Remove folder from Sources" aria-label="Remove ${folder.name}" @click=${() => this._onRemoveFolder(folder.id)}>×</button>
             </div>
@@ -644,23 +656,25 @@ export class PrepMaterialsPanel extends LitElement {
                     ? html`
                           <div class="source-children">
                               ${
-                                  (folder.files || []).length
-                                      ? folder.files.map(
-                                            f => html`
-                                                <div class="child-row ${f.enabled && folder.enabled ? '' : 'disabled'}">
-                                                    <input
-                                                        type="checkbox"
-                                                        class="source-check"
-                                                        .checked=${f.enabled}
-                                                        @change=${e => this._onToggleFolderFile(folder.id, f.name, e)}
-                                                        aria-label="Enable ${f.name}"
-                                                    />
-                                                    <span class="source-name" title=${f.path}>${f.name}</span>
-                                                    <span class="source-meta">${formatChars(f.charCount)}</span>
-                                                </div>
-                                            `
-                                        )
-                                      : html`<div class="empty-hint">No supported files in folder</div>`
+                                  !folder.enabled
+                                      ? html`<div class="empty-hint">Enable folder to see its files</div>`
+                                      : (folder.files || []).length
+                                        ? folder.files.map(
+                                              f => html`
+                                                  <div class="child-row ${f.enabled && folder.enabled ? '' : 'disabled'}">
+                                                      <input
+                                                          type="checkbox"
+                                                          class="source-check"
+                                                          .checked=${f.enabled}
+                                                          @change=${e => this._onToggleFolderFile(folder.id, f.name, e)}
+                                                          aria-label="Enable ${f.name}"
+                                                      />
+                                                      <span class="source-name" title=${f.path}>${f.name}</span>
+                                                      <span class="source-meta">${formatChars(f.charCount)}</span>
+                                                  </div>
+                                              `
+                                          )
+                                        : html`<div class="empty-hint">No supported files in folder</div>`
                               }
                           </div>
                       `

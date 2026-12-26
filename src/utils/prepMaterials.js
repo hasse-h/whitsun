@@ -744,18 +744,17 @@ async function setSourceFolder(folderPath, profileName = '') {
 async function toggleSourceFolder(id, enabled) {
     if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a folder id');
     const willEnable = Boolean(enabled);
-    if (willEnable) {
-        const existing = (readStore().sourceFolders || []).find(f => f.id === id);
-        if (existing && !existing.enabled) {
-            await refreshSourceFolder(existing.path);
-        }
-    }
-    return withStoreLock(() => {
+    return withStoreLock(async () => {
         const store = readStore();
         const folder = (store.sourceFolders || []).find(f => f.id === id);
+        let errors = [];
+        if (willEnable && folder && !folder.enabled) {
+            const refreshed = await refreshSourceFolder(folder.path);
+            if (refreshed?.errors?.length) errors = refreshed.errors;
+        }
         if (folder) folder.enabled = willEnable;
         writeStore(store);
-        return summarize(store);
+        return { ...summarize(store), errors };
     });
 }
 
@@ -865,58 +864,58 @@ function savePreset(name, mode) {
 
 async function applyPreset(id) {
     if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a preset id');
-    const initialStore = readStore();
-    const initialPreset = (initialStore.presets || []).find(p => p.id === id);
-    if (!initialPreset) throw new Error('Preset not found');
-    const initialActive = initialPreset.activeSources || {};
-    const errors = [];
+    return withStoreLock(async () => {
+        const initialStore = readStore();
+        const initialPreset = (initialStore.presets || []).find(p => p.id === id);
+        if (!initialPreset) throw new Error('Preset not found');
+        const initialActive = initialPreset.activeSources || {};
+        const errors = [];
 
-    const existingFilePaths = new Set(initialStore.files.map(f => f.path));
-    const restoredFiles = [];
-    for (const filePath of Array.isArray(initialActive.files) ? initialActive.files : []) {
-        if (typeof filePath !== 'string' || !filePath.trim()) continue;
-        const resolved = path.resolve(filePath);
-        if (existingFilePaths.has(resolved) || existingFilePaths.has(filePath)) continue;
-        try {
-            restoredFiles.push(await parseFile(resolved));
-        } catch (err) {
-            errors.push({ name: path.basename(resolved), error: err.message });
+        const existingFilePaths = new Set(initialStore.files.map(f => f.path));
+        const restoredFiles = [];
+        for (const filePath of Array.isArray(initialActive.files) ? initialActive.files : []) {
+            if (typeof filePath !== 'string' || !filePath.trim()) continue;
+            const resolved = path.resolve(filePath);
+            if (existingFilePaths.has(resolved) || existingFilePaths.has(filePath)) continue;
+            try {
+                restoredFiles.push(await parseFile(resolved));
+            } catch (err) {
+                errors.push({ name: path.basename(resolved), error: err.message });
+            }
         }
-    }
 
-    const existingFoldersByPath = new Map((initialStore.sourceFolders || []).map(f => [path.resolve(f.path), f]));
-    const restoredFolders = [];
-    const foldersToRefresh = [];
-    for (const entry of Array.isArray(initialActive.folders) ? initialActive.folders : []) {
-        if (!entry || typeof entry.path !== 'string' || !entry.path.trim()) continue;
-        const resolved = path.resolve(entry.path);
-        const existing = existingFoldersByPath.get(resolved);
-        if (existing) {
-            if (!existing.enabled) foldersToRefresh.push(existing.path);
-            continue;
+        const existingFoldersByPath = new Map((initialStore.sourceFolders || []).map(f => [path.resolve(f.path), f]));
+        const restoredFolders = [];
+        const foldersToRefresh = [];
+        for (const entry of Array.isArray(initialActive.folders) ? initialActive.folders : []) {
+            if (!entry || typeof entry.path !== 'string' || !entry.path.trim()) continue;
+            const resolved = path.resolve(entry.path);
+            const existing = existingFoldersByPath.get(resolved);
+            if (existing) {
+                if (!existing.enabled) foldersToRefresh.push(existing.path);
+                continue;
+            }
+            try {
+                validateSourceFolderPath(resolved);
+                if (!fs.statSync(resolved).isDirectory()) throw new Error('Not a folder');
+                restoredFolders.push({
+                    id: crypto.randomUUID(),
+                    path: resolved,
+                    name: path.basename(resolved),
+                    enabled: true,
+                    disabledFiles: Array.isArray(entry.disabledFiles) ? entry.disabledFiles : [],
+                });
+                foldersToRefresh.push(resolved);
+            } catch (err) {
+                errors.push({ name: path.basename(resolved), error: err.message });
+            }
         }
-        try {
-            validateSourceFolderPath(resolved);
-            if (!fs.statSync(resolved).isDirectory()) throw new Error('Not a folder');
-            restoredFolders.push({
-                id: crypto.randomUUID(),
-                path: resolved,
-                name: path.basename(resolved),
-                enabled: true,
-                disabledFiles: Array.isArray(entry.disabledFiles) ? entry.disabledFiles : [],
-            });
-            foldersToRefresh.push(resolved);
-        } catch (err) {
-            errors.push({ name: path.basename(resolved), error: err.message });
+
+        for (const folderPath of foldersToRefresh) {
+            const refreshed = await refreshSourceFolder(folderPath);
+            if (refreshed?.errors?.length) errors.push(...refreshed.errors);
         }
-    }
 
-    for (const folderPath of foldersToRefresh) {
-        const refreshed = await refreshSourceFolder(folderPath);
-        if (refreshed?.errors?.length) errors.push(...refreshed.errors);
-    }
-
-    return withStoreLock(() => {
         const store = readStore();
         const preset = (store.presets || []).find(p => p.id === id);
         if (!preset) throw new Error('Preset not found');

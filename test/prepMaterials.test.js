@@ -885,9 +885,60 @@ test('disabled folders are not parsed by refreshSourceFolder or getState, and ar
         const refreshed = await prep.refreshSourceFolder();
         assert.equal(refreshed.errors.length, 0);
 
-        // Re-enabling waits for parsing
+        // Re-enabling waits for parsing and returns parse errors
         const reenabled = await prep.toggleSourceFolder(folderId, true);
         assert.equal(reenabled.sourceFolders[0].enabled, true);
+        assert.equal(reenabled.errors.length, 1);
+        assert.equal(reenabled.errors[0].name, 'bad.pdf');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('overlapping toggleSourceFolder enable then disable leaves folder disabled', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-toggle-race-'));
+    try {
+        fs.writeFileSync(path.join(dir, 'notes.txt'), 'hello');
+        for (const leftover of prep.getState().sourceFolders) await prep.removeSourceFolder(leftover.id);
+        const added = await prep.addSourceFolder(dir);
+        const folderId = added.sourceFolders[0].id;
+        await prep.toggleSourceFolder(folderId, false);
+
+        await Promise.all([
+            prep.toggleSourceFolder(folderId, true),
+            prep.toggleSourceFolder(folderId, false),
+        ]);
+
+        assert.equal(prep.getState().sourceFolders[0].enabled, false);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('overlapping applyPreset calls are serialized so the second preset wins', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-preset-race-'));
+    try {
+        const f1 = path.join(dir, 'first.txt');
+        const f2 = path.join(dir, 'second.txt');
+        fs.writeFileSync(f1, 'first');
+        fs.writeFileSync(f2, 'second');
+
+        await prep.clearAll();
+        await prep.addFiles([f1]);
+        const p1 = (await prep.savePreset('FirstPreset', 'interview')).appliedPreset;
+
+        await prep.clearAll();
+        await prep.addFiles([f2]);
+        const p2 = (await prep.savePreset('SecondPreset', 'sales')).appliedPreset;
+
+        await prep.clearAll();
+        await Promise.all([
+            prep.applyPreset(p1.id),
+            prep.applyPreset(p2.id),
+        ]);
+
+        const state = prep.getState();
+        assert.deepEqual(state.files.filter(f => f.enabled).map(f => f.name), ['second.txt']);
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -554,3 +554,32 @@ test('PrepMaterialsPanel preset dropdown clears on failure, clears on mode misma
     assert.equal(selectEl.value, '');
 });
 
+test('PrepMaterialsPanel flush-prep waits for pending preset apply', async () => {
+    const { PrepMaterialsPanel } = await import('../src/components/views/PrepMaterialsPanel.js');
+    const panel = new PrepMaterialsPanel();
+    let resolveApply;
+    panel._call = () => new Promise(resolve => { resolveApply = resolve; });
+    const dispatched = [];
+    panel.dispatchEvent = e => { dispatched.push(e); return true; };
+
+    const selectPromise = panel._onSelectPreset({ target: { value: 'p1' } });
+    const pending = [];
+    panel._onFlushRequest({ detail: { pending } });
+    assert.equal(pending.length, 1);
+
+    resolveApply({ mode: 'sales' });
+    await Promise.all(pending);
+    await selectPromise;
+
+    assert.equal(panel._selectedPresetId, 'p1');
+    assert.equal(dispatched.some(e => e.type === 'mode-change' && e.detail.mode === 'sales'), true);
+});
+
+test('PrepMaterialsPanel disabled folder row omits (0/0) and shows enable hint when expanded', async () => {
+    const { readFileSync } = await import('node:fs');
+    const panelSrc = readFileSync(path.join(__dirname, '..', 'src/components/views/PrepMaterialsPanel.js'), 'utf8');
+    assert.match(panelSrc, /folder\.enabled \? ` \(\$\{activeFiles\.length\}\/\$\{\(folder\.files \|\| \[\]\)\.length\}\)` : ''/);
+    assert.match(panelSrc, /!folder\.enabled[\s\S]*?Enable folder to see its files/);
+});
+
+
