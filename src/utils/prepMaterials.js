@@ -878,7 +878,6 @@ async function applyPreset(id) {
         const resolved = path.resolve(filePath);
         if (existingFilePaths.has(resolved) || existingFilePaths.has(filePath)) continue;
         try {
-            assertNotAppDataPath(resolved);
             restoredFiles.push(await parseFile(resolved));
         } catch (err) {
             errors.push({ name: path.basename(resolved), error: err.message });
@@ -897,7 +896,7 @@ async function applyPreset(id) {
             continue;
         }
         try {
-            assertNotAppDataPath(resolved);
+            validateSourceFolderPath(resolved);
             if (!fs.statSync(resolved).isDirectory()) throw new Error('Not a folder');
             restoredFolders.push({
                 id: crypto.randomUUID(),

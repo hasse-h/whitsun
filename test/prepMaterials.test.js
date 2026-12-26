@@ -841,6 +841,7 @@ test('presets: applyPreset restores missing files and folders and reports errors
         fs.writeFileSync(f2, 'Will be deleted');
         fs.writeFileSync(path.join(folderDir, 'notes.md'), 'Folder note');
 
+        for (const leftover of prep.getState().sourceFolders) await prep.removeSourceFolder(leftover.id);
         await prep.addFiles([f1, f2]);
         await prep.addSourceFolder(folderDir);
         const saved = await prep.savePreset('RestoreTest', 'discussant');
@@ -870,6 +871,7 @@ test('disabled folders are not parsed by refreshSourceFolder or getState, and ar
     try {
         // Put a corrupt PDF in the folder so parsing it would produce an error
         fs.writeFileSync(path.join(dir, 'bad.pdf'), 'not a real pdf');
+        for (const leftover of prep.getState().sourceFolders) await prep.removeSourceFolder(leftover.id);
         const added = await prep.addSourceFolder(dir);
         const folderId = added.sourceFolders[0].id;
 
