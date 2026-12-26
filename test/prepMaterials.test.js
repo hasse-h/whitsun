@@ -413,7 +413,6 @@ test('C5: the file picker opens as a child of the requesting window', async () =
     assert.equal(calls[0].length, 1, 'no window found: plain dialog');
 });
 
-
 test('source folder: loads supported files, skips hidden/node_modules, saves profiles, switches and clears cleanly', async () => {
     const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-src-a-'));
     const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-src-b-'));
@@ -463,7 +462,6 @@ test('source folder rejects Whitsun own app data directory', async () => {
     await assert.rejects(() => prep.setSourceFolder(prep.getPrepDir()), /own data directory/i);
 });
 
-
 test('M5/M6: subfolder named formula does not turn brief into formula_sheet, and source folder files do not pollute my_facts', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-m56-'));
     try {
@@ -482,7 +480,6 @@ test('M5/M6: subfolder named formula does not turn brief into formula_sheet, and
     }
 });
 
-
 test('breadth-first folder scan loads top-level brief even when an earlier subfolder contains many files', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-bfs-'));
     try {
@@ -490,9 +487,62 @@ test('breadth-first folder scan loads top-level brief even when an earlier subfo
         for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(dir, 'aaa-archive', `note-${i}.png`), 'x');
         fs.writeFileSync(path.join(dir, 'zz-brief.md'), 'Top-level brief content.');
         const state = await prep.setSourceFolder(dir, 'BFS Test');
-        assert.ok(state.sourceFolderFiles.some(f => f.name === 'zz-brief.md'), 'top-level brief is always discovered');
+        assert.ok(
+            state.sourceFolderFiles.some(f => f.name === 'zz-brief.md'),
+            'top-level brief is always discovered'
+        );
     } finally {
         await prep.clearSourceFolder();
         fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('unreadable PDF in source folder is parsed only once until it changes, and refreshSourceFolder still reports the error', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-badpdf-'));
+    const badPdf = path.join(dir, 'scanned.pdf');
+    fs.writeFileSync(badPdf, 'not a real pdf');
+    const origReadFile = fs.promises.readFile;
+    const origReadFileSync = fs.readFileSync;
+    let readCalls = 0;
+    fs.promises.readFile = async function (p, ...args) {
+        if (typeof p === 'string' && p.endsWith('scanned.pdf')) readCalls++;
+        return origReadFile.call(this, p, ...args);
+    };
+    fs.readFileSync = function (p, ...args) {
+        if (typeof p === 'string' && p.endsWith('scanned.pdf')) readCalls++;
+        return origReadFileSync.call(this, p, ...args);
+    };
+    try {
+        await prep.setSourceFolder(dir, 'Bad PDF');
+        assert.equal(readCalls, 1);
+        prep.getPrepContextForPrompt();
+        prep.getPrepContextForPrompt();
+        await new Promise(r => setTimeout(r, 20));
+        assert.equal(readCalls, 1, 'must not re-parse unchanged failed file');
+        const refreshed = await prep.refreshSourceFolder();
+        assert.equal(readCalls, 1, 'refreshSourceFolder must also skip unchanged failed file');
+        assert.equal(refreshed.errors.length, 1);
+        assert.equal(refreshed.errors[0].name, 'scanned.pdf');
+    } finally {
+        fs.promises.readFile = origReadFile;
+        fs.readFileSync = origReadFileSync;
+        await prep.clearSourceFolder();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('cached source files update relative name when switching between nested folders', async () => {
+    const docsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-nested-'));
+    const subDir = path.join(docsDir, 'a');
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(path.join(subDir, 'brief.md'), 'Nested brief content.');
+    try {
+        const subState = await prep.setSourceFolder(subDir, 'Sub');
+        assert.equal(subState.sourceFolderFiles[0].name, 'brief.md');
+        const parentState = await prep.setSourceFolder(docsDir, 'Parent');
+        assert.equal(parentState.sourceFolderFiles[0].name, path.join('a', 'brief.md'));
+    } finally {
+        await prep.clearSourceFolder();
+        fs.rmSync(docsDir, { recursive: true, force: true });
     }
 });

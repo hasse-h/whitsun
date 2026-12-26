@@ -203,7 +203,6 @@ test('F6: getLastHeard joins the last run of turns and stops at an answer or a l
     assert.equal(m.getLastHeard(), 'there was a ranking project.', 'pressing again answers the same prompt');
 });
 
-
 test('multilingual question and request detection works for Swedish, Finnish, German, Polish without a question mark', () => {
     const samples = [
         'Berätta mer om er prismodell',
@@ -220,7 +219,6 @@ test('multilingual question and request detection works for Swedish, Finnish, Ge
     }
 });
 
-
 test('H3/M7: greeting plus short question is not dropped as small talk, and false positives stay statements', () => {
     const { isSmallTalkTurn } = require('../src/utils/discussionMemory');
     for (const q of ['Hej vad kostar?', 'Hei paljonko maksaa?', 'Hallo was kostet?', 'Cześć ile kosztuje?', 'Hola cuánto cuesta?']) {
@@ -235,7 +233,6 @@ test('H3/M7: greeting plus short question is not dropped as small talk, and fals
     }
 });
 
-
 test('greeting plus small talk stays small talk, dime cuánto is a question, and Janko is not a question', () => {
     const { isSmallTalkTurn } = require('../src/utils/discussionMemory');
     for (const st of ['Hola qué tal?', 'Hei mitä kuuluu?', 'Bonjour ça va?', 'Hallo wie geht es dir?', 'Hej Anna?']) {
@@ -245,7 +242,15 @@ test('greeting plus small talk stays small talk, dime cuánto is a question, and
     assert.equal(isQuestion('Janko will send it.'), false);
     assert.equal(isQuestion('Shevchenko agreed.'), false);
     assert.equal(isSmallTalkTurn('Hei Branko'), true);
-    for (const fi of ['Onko teillä aikaa', 'Voinko kysyä jotain', 'Onkohan tämä valmis', 'Hei, onko teillä kokemusta Azuresta']) {
+    for (const fi of [
+        'Onko teillä aikaa',
+        'Voinko kysyä jotain',
+        'Onkohan tämä valmis',
+        'Hei, onko teillä kokemusta Azuresta',
+        'Voidaanko aloittaa maanantaina',
+        'Tarvitaanko lisenssi',
+        'Aloitetaanko nyt',
+    ]) {
         assert.equal(isQuestion(fi), true, `expected Finnish question without ?: ${fi}`);
     }
     for (const gq of ['Hej Varför?', 'Hei Miksi?', 'Hallo Warum?']) {

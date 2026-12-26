@@ -4,7 +4,7 @@
 //
 // A starter that is also an English word ("was", "co", "comment", "var") counts only together with a word of its own language.
 
-const START = "^[\\s\"'«„“”¿¡(-]*";
+const START = '^[\\s"\'«„“”¿¡(-]*';
 const END = "(?![\\p{L}\\p{M}\\p{N}'-])"; // \b knows ASCII letters only
 const anyOf = (list, before = START, after = END) => new RegExp(`${before}(?:${list.join('|')})${after}`, 'iu');
 
@@ -21,7 +21,7 @@ const STARTERS = [
     'fortæl|fortell|forklar|beskriv',
     // Finnish: question words, and verbs with the question ending -ko/-kö ("voitteko", "pystyykö")
     'mitä|mikä|mitkä|mihin|missä|mistä|miksi|miten|milloin|minkä|minne|millainen|millaisia|millä|kuka|ketkä|kuinka|paljonko|montako|kumpi|kumman',
-    '\\p{L}+(?:tte|t|mme|vat|ivat|isi|aa|ee|ii|uu|oi|ui)ko(?:han|s)?|\\p{L}{2,}kö(?:hän|s)?|(?:voi|oli|sai|tuli|on|voin|voisin|saan|saisin|olen|olin|olisin|tiedän|haluan|haluaisin|tarvitsen|pystyn|ehdin|tulen|kuulun|osaan|löydän|otan|annan)ko(?:han|s)?',
+    '\\p{L}+(?:tte|t|mme|vat|ivat|isi|aa|ee|ii|uu|oi|ui|aan)ko(?:han|s)?|\\p{L}{2,}kö(?:hän|s)?|(?:voi|oli|sai|tuli|on|voin|voisin|saan|saisin|olen|olin|olisin|tiedän|haluan|haluaisin|tarvitsen|pystyn|ehdin|tulen|kuulun|osaan|löydän|otan|annan)ko(?:han|s)?',
     'kerro|kertokaa|selitä|selittäkää|kuvaile|kuvailkaa|haluaisin (?:kuulla|tietää|ymmärtää)',
     // German
     'wer|wie(?! (?:gesagt|besprochen|vereinbart|erwähnt|angekündigt|immer|üblich))|wo|wann|warum|wieso|weshalb|wohin|woher|womit|wofür|wozu|worum|wodurch|welche[rsnm]?|inwiefern|inwieweit',
@@ -57,7 +57,7 @@ const LEAD = anyOf(
         'pues|entonces|y|pero|bueno|vale|hola|gracias|mira',
     ],
     START,
-    '(?![\\p{L}\\p{M}\\p{N}\'-])[\\s,.!–-]*'
+    "(?![\\p{L}\\p{M}\\p{N}'-])[\\s,.!–-]*"
 );
 const NAME = /^\p{Lu}\p{L}+,\s+/u;
 
@@ -118,7 +118,9 @@ const GREETING_LEAD =
 const NAME_ONLY_TAIL = /^\p{Lu}\p{L}+[\s.!?]*$/u;
 
 const isSmallTalkInOtherLanguage = clause => {
-    const norm = String(clause || '').normalize('NFC').trim();
+    const norm = String(clause || '')
+        .normalize('NFC')
+        .trim();
     if (!norm) return false;
     const gm = norm.match(GREETING_LEAD);
     if (gm) {

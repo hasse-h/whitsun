@@ -16,7 +16,13 @@ const deferred = () => {
 
 function fakeStream({ audio = true, video = true } = {}) {
     const stream = { stopped: 0 };
-    const track = () => ({ readyState: 'live', stop() { stream.stopped++; this.readyState = 'ended'; } });
+    const track = () => ({
+        readyState: 'live',
+        stop() {
+            stream.stopped++;
+            this.readyState = 'ended';
+        },
+    });
     const tracks = [...(audio ? [track()] : []), ...(video ? [track()] : [])];
     stream.getTracks = () => tracks;
     stream.getAudioTracks = () => (audio ? [tracks[0]] : []);
@@ -222,7 +228,10 @@ test('C7: captureManualScreenshot resolves on early returns so the Analyze butto
     assert.equal(await denied.sandbox.captureManualScreenshot(), undefined);
 
     const nullBlob = readyScreenshotRenderer();
-    nullBlob.sandbox.__create = tag => (tag === 'video' ? { readyState: 4, videoWidth: 10, videoHeight: 10, play: async () => {} } : { getContext: () => ({ drawImage() {} }), toBlob: cb => cb(null) });
+    nullBlob.sandbox.__create = tag =>
+        tag === 'video'
+            ? { readyState: 4, videoWidth: 10, videoHeight: 10, play: async () => {} }
+            : { getContext: () => ({ drawImage() {} }), toBlob: cb => cb(null) };
     assert.equal(await nullBlob.sandbox.captureManualScreenshot(), undefined);
 });
 
@@ -263,7 +272,6 @@ test('a session that could not be written is logged as an error, not as saved', 
     assert.ok(logs.some(([level, text]) => level === 'error' && /disk full/.test(text)));
     assert.ok(!logs.some(([, text]) => /saved/.test(text)));
 });
-
 
 test('automatic live mic switching: devicechange swaps default microphone mid-call without stopping capture', async () => {
     const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'mic_only', micDeviceId: 'default' } });
@@ -356,7 +364,6 @@ test('automatic live mic switching: track ended re-acquires microphone mid-call 
     r.daddy.stopCapture();
 });
 
-
 test('H2: explicit user switchMicDevice is not overridden by a concurrent devicechange event', async () => {
     const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'mic_only', micDeviceId: 'default' } });
     const listeners = new Map();
@@ -437,7 +444,6 @@ test('L2: a throwing replaceStream stops the newly acquired microphone stream so
     r.daddy.stopCapture();
 });
 
-
 test('L1: stopCapture while setupActiveMic is awaiting enumerateDevices returns cancelled', async () => {
     const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'mic_only', micDeviceId: 'default' } });
     const enumDef = deferred();
@@ -451,4 +457,71 @@ test('L1: stopCapture while setupActiveMic is awaiting enumerateDevices returns 
     const res = plain(await p);
     assert.equal(res.success, false);
     assert.equal(res.cancelled, true);
+});
+
+test('late-connected microphone in both mode is picked up on devicechange and cleaned up on stopCapture', async () => {
+    const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'both', micDeviceId: 'usb-mic' } });
+    const listeners = new Map();
+    r.sandbox.navigator.mediaDevices.addEventListener = (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+    };
+    r.sandbox.navigator.mediaDevices.removeEventListener = (ev, fn) => listeners.get(ev)?.delete(fn);
+    let micAvailable = false;
+    const requestedConstraints = [];
+    const lateStream = fakeStream({ video: false });
+    r.media.getUserMedia = async constraints => {
+        requestedConstraints.push(constraints);
+        if (!micAvailable) throw new Error('Requested device not found');
+        return lateStream;
+    };
+
+    const res = plain(await r.daddy.startCapture());
+    assert.equal(res.success, true);
+    assert.ok(res.warning);
+
+    micAvailable = true;
+    for (const fn of listeners.get('devicechange') || []) fn();
+    await new Promise(resolve => setTimeout(resolve, 300));
+
+    assert.equal(
+        requestedConstraints.some(c => c?.audio?.deviceId?.exact === 'usb-mic'),
+        true,
+        'respects selected micDeviceId'
+    );
+    assert.equal(lateStream.stopped, 0, 'late mic stream is active');
+
+    r.daddy.stopCapture();
+    assert.equal(lateStream.stopped, 1, 'late mic stream is stopped on stopCapture');
+    assert.equal(listeners.get('devicechange')?.size || 0, 0, 'devicechange listener removed on stopCapture');
+});
+
+test('stopCapture while late-connected mic getUserMedia is pending stops the late stream and removes listener', async () => {
+    const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'both', micDeviceId: 'default' } });
+    const listeners = new Map();
+    r.sandbox.navigator.mediaDevices.addEventListener = (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+    };
+    r.sandbox.navigator.mediaDevices.removeEventListener = (ev, fn) => listeners.get(ev)?.delete(fn);
+    let pendingDef = null;
+    r.media.getUserMedia = async () => {
+        if (!pendingDef) throw new Error('No mic yet');
+        return pendingDef.promise;
+    };
+
+    const res = plain(await r.daddy.startCapture());
+    assert.equal(res.success, true);
+    assert.ok(res.warning);
+
+    pendingDef = deferred();
+    for (const fn of listeners.get('devicechange') || []) fn();
+    await new Promise(resolve => setTimeout(resolve, 300));
+
+    r.daddy.stopCapture();
+    const lateStream = fakeStream({ video: false });
+    pendingDef.resolve(lateStream);
+    await tick();
+    assert.equal(lateStream.stopped, 1, 'late stream resolved after stopCapture is stopped');
+    assert.equal(listeners.get('devicechange')?.size || 0, 0, 'devicechange listener removed on stopCapture');
 });

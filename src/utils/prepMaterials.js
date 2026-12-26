@@ -380,7 +380,6 @@ function deleteAutoPrep(name) {
     });
 }
 
-
 function validateSourceFolderPath(folderPath) {
     if (typeof folderPath !== 'string' || !folderPath.trim() || folderPath.length >= 4096) {
         throw new Error('Source folder path must be a non-empty string');
@@ -491,6 +490,12 @@ function extractTextSync(filePath, ext) {
 
 const pendingFolderReparses = new Set();
 
+function entryWithCandidateNames(entry, c) {
+    if (!entry) return null;
+    if (entry.name === c.relPath && entry.baseName === c.name) return entry;
+    return { ...entry, name: c.relPath, baseName: c.name };
+}
+
 function readSourceFolderEntries(store = readStore()) {
     if (!store.sourceFolder) return [];
     const candidates = listFolderCandidates(store.sourceFolder);
@@ -499,11 +504,11 @@ function readSourceFolderEntries(store = readStore()) {
         const cached = sourceFolderCache.get(c.absPath);
         const fresh = cached && cached.mtimeMs === c.mtimeMs && cached.sizeBytes === c.sizeBytes;
         if (fresh) {
-            items.push(cached.entry);
+            if (cached.entry) items.push(entryWithCandidateNames(cached.entry, c));
             continue;
         }
         if (!SYNC_TEXT_EXTS.has(c.ext)) {
-            if (cached?.entry) items.push(cached.entry);
+            if (cached?.entry) items.push(entryWithCandidateNames(cached.entry, c));
             if (!pendingFolderReparses.has(c.absPath)) {
                 pendingFolderReparses.add(c.absPath);
                 parseFile(c.absPath)
@@ -523,9 +528,17 @@ function readSourceFolderEntries(store = readStore()) {
                                 preview: parsed.text.slice(0, PREVIEW_CHARS),
                                 _text: parsed.text,
                             },
+                            error: null,
                         });
                     })
-                    .catch(() => {})
+                    .catch(err => {
+                        sourceFolderCache.set(c.absPath, {
+                            mtimeMs: c.mtimeMs,
+                            sizeBytes: c.sizeBytes,
+                            entry: cached?.entry || null,
+                            error: err?.message || 'Parse failed',
+                        });
+                    })
                     .finally(() => pendingFolderReparses.delete(c.absPath));
             }
             continue;
@@ -546,10 +559,16 @@ function readSourceFolderEntries(store = readStore()) {
                 preview: text.slice(0, PREVIEW_CHARS),
                 _text: text,
             };
-            sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry });
+            sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry, error: null });
             items.push(entry);
-        } catch {
-            if (cached?.entry) items.push(cached.entry);
+        } catch (err) {
+            if (cached?.entry) items.push(entryWithCandidateNames(cached.entry, c));
+            sourceFolderCache.set(c.absPath, {
+                mtimeMs: c.mtimeMs,
+                sizeBytes: c.sizeBytes,
+                entry: cached?.entry || null,
+                error: err?.message || 'Parse failed',
+            });
         }
     }
     return items;
@@ -564,7 +583,8 @@ async function refreshSourceFolder(folderOverride = null) {
     for (const c of candidates) {
         const cached = sourceFolderCache.get(c.absPath);
         if (cached && cached.mtimeMs === c.mtimeMs && cached.sizeBytes === c.sizeBytes) {
-            entries.push(cached.entry);
+            if (cached.entry) entries.push(entryWithCandidateNames(cached.entry, c));
+            if (cached.error) errors.push({ name: c.relPath, error: cached.error });
             continue;
         }
         try {
@@ -581,10 +601,16 @@ async function refreshSourceFolder(folderOverride = null) {
                 preview: parsed.text.slice(0, PREVIEW_CHARS),
                 _text: parsed.text,
             };
-            sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry });
+            sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry, error: null });
             entries.push(entry);
         } catch (err) {
-            if (cached?.entry) entries.push(cached.entry);
+            if (cached?.entry) entries.push(entryWithCandidateNames(cached.entry, c));
+            sourceFolderCache.set(c.absPath, {
+                mtimeMs: c.mtimeMs,
+                sizeBytes: c.sizeBytes,
+                entry: cached?.entry || null,
+                error: err.message,
+            });
             errors.push({ name: c.relPath, error: err.message });
         }
     }

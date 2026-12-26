@@ -126,10 +126,12 @@ async function main() {
     console.log('Pre-checks:');
     console.log('  1. Open Whitsun on macOS with Audio Mode = "Both Speaker and Microphone" and Microphone = "System Default (auto-switch)".');
     console.log('  2. Select a Source Folder with test reference files in Preparatory Materials.');
-    console.log('  3. For meeting chat verification, open a Google Meet / Teams / Zoom chat window and paste:');
+    console.log('  3. For meeting chat verification, open a Google Meet / Teams chat window and paste:');
     console.log('       - Swedish: "Kan ni skicka ett prisförslag innan fredag?"');
     console.log('       - Finnish: "Onko teillä tukea suomen kielelle?"');
-    console.log('  4. For automatic live mic switching: while listening, switch macOS Sound Input (e.g. MacBook Mic <-> AirPods) and speak a sentence; verify [User] transcript continues without restarting listening.');
+    console.log(
+        '  4. For automatic live mic switching: while listening, switch macOS Sound Input (e.g. MacBook Mic <-> AirPods) and speak a sentence; verify [User] transcript continues without restarting listening.'
+    );
 
     if (mode === 'technical' || mode === 'all') {
         console.log('\n=== Phase 1: Technical Interview Mode (discussant) ===');
