@@ -375,6 +375,15 @@ export class PrepMaterialsPanel extends LitElement {
     }
 
     async _call(channel, ...args) {
+        if (
+            channel !== 'prep:get' &&
+            channel !== 'prep:apply-preset' &&
+            channel !== 'prep:save-preset' &&
+            channel !== 'prep:delete-preset' &&
+            channel !== 'prep:set-notes'
+        ) {
+            this._selectedPresetId = '';
+        }
         const api = ipc();
         if (!api?.invoke) return null;
         const notesVersion = this._notesVersion;
@@ -690,9 +699,9 @@ export class PrepMaterialsPanel extends LitElement {
         }
         return html`
             <div class="preset-bar">
-                <select class="preset-select" aria-label="Source presets" .value=${this._selectedPresetId} @change=${this._onSelectPreset}>
-                    <option value="">Presets…</option>
-                    ${this._presets.map(p => html`<option value=${p.id}>${p.name}</option>`)}
+                <select class="preset-select" aria-label="Source presets" @change=${this._onSelectPreset}>
+                    <option value="" ?selected=${!this._selectedPresetId}>Presets…</option>
+                    ${this._presets.map(p => html`<option value=${p.id} ?selected=${this._selectedPresetId === p.id}>${p.name}</option>`)}
                 </select>
                 <button type="button" title="Save current sources and mode as a preset" @click=${() => (this._savingPreset = true)}>+ Save</button>
                 ${

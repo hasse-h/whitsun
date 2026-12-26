@@ -717,3 +717,117 @@ test('presets: applying a preset restores per-file auto-prep choices', async () 
         fs.rmSync(file, { force: true });
     }
 });
+
+test('presets: saving a preset while in General Call preserves general_call mode', async () => {
+    const saved = await prep.savePreset('General Call Preset', 'general_call');
+    try {
+        assert.equal(saved.appliedPreset.mode, 'general_call');
+        const applied = await prep.applyPreset(saved.appliedPreset.id);
+        assert.equal(applied.appliedPreset.mode, 'general_call');
+    } finally {
+        await prep.deletePreset(saved.appliedPreset.id);
+    }
+});
+
+test('presets: auto-prep files added after a preset was saved stay on their default rule', async () => {
+    const dir = prep.getAutoPrepDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const knownFile = path.join(dir, 'known-auto.md');
+    const expiredLaterFile = path.join(dir, 'expired-later.md');
+    const freshLaterFile = path.join(dir, 'fresh-later.md');
+    fs.writeFileSync(knownFile, 'Known auto-prep');
+    let presetId;
+    try {
+        const saved = await prep.savePreset('Before new auto-prep', 'discussant');
+        presetId = saved.appliedPreset.id;
+
+        fs.writeFileSync(expiredLaterFile, 'Expired later');
+        const oldTime = new Date(Date.now() - 48 * 3600 * 1000);
+        fs.utimesSync(expiredLaterFile, oldTime, oldTime);
+        fs.writeFileSync(freshLaterFile, 'Fresh later');
+
+        const applied = await prep.applyPreset(presetId);
+        assert.equal(applied.autoPrep.find(f => f.name === 'known-auto.md').enabled, true);
+        assert.equal(applied.autoPrep.find(f => f.name === 'expired-later.md').enabled, false);
+        assert.equal(applied.autoPrep.find(f => f.name === 'fresh-later.md').enabled, true);
+    } finally {
+        if (presetId) await prep.deletePreset(presetId);
+        fs.rmSync(knownFile, { force: true });
+        fs.rmSync(expiredLaterFile, { force: true });
+        fs.rmSync(freshLaterFile, { force: true });
+    }
+});
+
+test('initializeNewSession records only enabled sources and labels files per folder', () => {
+    const Module = require('module');
+    const origLoad = Module._load;
+    const sent = [];
+    const fakeBrowserWindow = {
+        getAllWindows: () => [
+            {
+                isDestroyed: () => false,
+                webContents: { send: (channel, payload) => sent.push({ channel, payload }) },
+            },
+        ],
+    };
+    Module._load = function (request, parent, isMain) {
+        const res = origLoad.apply(this, arguments);
+        if (request === 'electron' && res && typeof res === 'object') {
+            return { ...res, BrowserWindow: fakeBrowserWindow };
+        }
+        return res;
+    };
+    const prepPath = require.resolve('../src/utils/prepMaterials');
+    const origPrepExports = require.cache[prepPath].exports;
+    require.cache[prepPath].exports = {
+        ...origPrepExports,
+        getState: () => ({
+            files: [
+                { name: 'disabled.txt', enabled: false },
+                { name: 'enabled.txt', enabled: true },
+            ],
+            autoPrepEnabled: false,
+            autoPrep: [{ name: 'auto-on.md', enabled: true }],
+            sourceFolders: [
+                {
+                    name: 'FolderA',
+                    enabled: true,
+                    files: [
+                        { name: 'a1.md', enabled: true },
+                        { name: 'a2.md', enabled: false },
+                    ],
+                },
+                {
+                    name: 'FolderDisabled',
+                    enabled: false,
+                    files: [{ name: 'd1.md', enabled: true }],
+                },
+                {
+                    name: 'FolderB',
+                    enabled: true,
+                    files: [{ name: 'b1.md', enabled: true }],
+                },
+            ],
+        }),
+    };
+    try {
+        const geminiPath = require.resolve('../src/utils/gemini');
+        delete require.cache[geminiPath];
+        const { initializeNewSession } = require('../src/utils/gemini');
+        initializeNewSession('discussant');
+        const ctx = sent.find(m => m.channel === 'save-session-context');
+        assert.ok(ctx, 'save-session-context should be sent');
+        assert.deepEqual(ctx.payload.prepFiles, [
+            'enabled.txt',
+            'FolderA',
+            'FolderA/a1.md',
+            'FolderB',
+            'FolderB/b1.md',
+        ]);
+    } finally {
+        Module._load = origLoad;
+        require.cache[prepPath].exports = origPrepExports;
+    }
+});
+
+

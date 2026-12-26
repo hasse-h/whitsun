@@ -830,7 +830,7 @@ function savePreset(name, mode) {
         const autoPrepEntries = readAutoPrepEntries(store);
         const activeSources = {
             autoPrepEnabled: store.autoPrepEnabled !== false,
-            autoPrepDisabledFiles: autoPrepEntries.filter(f => !f.enabled).map(f => f.name),
+            autoPrepFiles: Object.fromEntries(autoPrepEntries.map(f => [f.name, !!f.enabled])),
             files: store.files.filter(f => f.enabled !== false).map(f => f.path),
             folders: (store.sourceFolders || []).filter(f => f.enabled).map(f => ({ path: f.path, disabledFiles: f.disabledFiles || [] })),
         };
@@ -855,11 +855,21 @@ function applyPreset(id) {
         if (!preset) throw new Error('Preset not found');
         const active = preset.activeSources || {};
         store.autoPrepEnabled = active.autoPrepEnabled !== false;
-        const autoDisabled = new Set(Array.isArray(active.autoPrepDisabledFiles) ? active.autoPrepDisabledFiles : []);
-        for (const entry of readAutoPrepEntries(store)) {
-            const shouldEnable = !autoDisabled.has(entry.name);
-            if (entry.enabled !== shouldEnable) {
-                store.autoPrepOverrides[entry.name] = { enabled: shouldEnable, mtimeMs: entry.mtimeMs, size: entry.sizeBytes };
+        if (active.autoPrepFiles && typeof active.autoPrepFiles === 'object') {
+            for (const entry of readAutoPrepEntries(store)) {
+                if (!Object.prototype.hasOwnProperty.call(active.autoPrepFiles, entry.name)) continue;
+                const shouldEnable = !!active.autoPrepFiles[entry.name];
+                if (entry.enabled !== shouldEnable) {
+                    store.autoPrepOverrides[entry.name] = { enabled: shouldEnable, mtimeMs: entry.mtimeMs, size: entry.sizeBytes };
+                }
+            }
+        } else {
+            const autoDisabled = new Set(Array.isArray(active.autoPrepDisabledFiles) ? active.autoPrepDisabledFiles : []);
+            for (const entry of readAutoPrepEntries(store)) {
+                const shouldEnable = !autoDisabled.has(entry.name);
+                if (entry.enabled !== shouldEnable) {
+                    store.autoPrepOverrides[entry.name] = { enabled: shouldEnable, mtimeMs: entry.mtimeMs, size: entry.sizeBytes };
+                }
             }
         }
         const activeFiles = new Set(Array.isArray(active.files) ? active.files : []);

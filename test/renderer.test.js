@@ -525,3 +525,44 @@ test('stopCapture while late-connected mic getUserMedia is pending stops the lat
     assert.equal(lateStream.stopped, 1, 'late stream resolved after stopCapture is stopped');
     assert.equal(listeners.get('devicechange')?.size || 0, 0, 'devicechange listener removed on stopCapture');
 });
+
+test('switchMicDevice while no mic is active starts the chosen device and handles concurrent switches', async () => {
+    const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'both', micDeviceId: 'default' } });
+    r.sandbox.navigator.mediaDevices.addEventListener = () => {};
+    r.sandbox.navigator.mediaDevices.removeEventListener = () => {};
+    let allowMic = false;
+    const requestedIds = [];
+    const firstDef = deferred();
+    let firstUsed = false;
+    r.media.getUserMedia = async constraints => {
+        const exact = constraints?.audio?.deviceId?.exact || 'default';
+        requestedIds.push(exact);
+        if (!allowMic) throw new Error('No mic yet');
+        if (exact === 'mic-1' && !firstUsed) {
+            firstUsed = true;
+            return firstDef.promise;
+        }
+        return fakeStream({ video: false });
+    };
+
+    const startRes = plain(await r.daddy.startCapture());
+    assert.equal(startRes.success, true);
+    assert.ok(startRes.warning);
+
+    allowMic = true;
+    const p1 = r.daddy.switchMicDevice('mic-1');
+    const p2 = r.daddy.switchMicDevice('mic-2');
+    const staleStream = fakeStream({ video: false });
+    firstDef.resolve(staleStream);
+
+    const [res1, res2] = [plain(await p1), plain(await p2)];
+    assert.equal(res1.success, true);
+    assert.equal(res2.success, true);
+    assert.equal(res2.active, true);
+    assert.equal(res2.deviceId, 'mic-2');
+    assert.equal(staleStream.stopped, 1, 'stale stream from superseded switch is stopped');
+    assert.ok(requestedIds.includes('mic-2'));
+
+    r.daddy.stopCapture();
+});
+

@@ -499,3 +499,30 @@ test('listening placeholder names the selected mode and updates when the mode ch
     AssistantView.prototype.updated.call(view, new Map([['selectedProfile', 'general_call']]));
     assert.equal(updates, 1, 'changing the mode must not rerender an existing answer');
 });
+
+test('MainView passes selectedProfile to prep-materials-panel and handles mode-change', async () => {
+    const { MainView } = await load('views/MainView.js');
+    const changes = [];
+    const view = instance(MainView, {
+        selectedProfile: 'general_call',
+        onProfileChange: mode => changes.push(mode),
+        _vertex: { project: 'p', location: 'us-central1', model: 'gemini-2.5-flash' },
+    });
+    const tpl = MainView.prototype._renderVertexMode.call(view);
+    const collect = result => {
+        const vals = [];
+        for (const v of result?.values || []) {
+            if (v && typeof v === 'object' && Array.isArray(v.values)) vals.push(...collect(v));
+            else vals.push(v);
+        }
+        return vals;
+    };
+    const values = collect(tpl);
+    assert.ok(values.includes('general_call'), 'selectedProfile should be bound to prep-materials-panel');
+    const modeHandler = values.find(v => typeof v === 'function' && v.toString().includes('onProfileChange') && v.toString().includes('detail'));
+    assert.ok(modeHandler, 'mode-change handler should be bound on prep-materials-panel');
+    modeHandler({ detail: { mode: 'discussant' } });
+    modeHandler({ detail: {} });
+    assert.deepEqual(changes, ['discussant']);
+});
+

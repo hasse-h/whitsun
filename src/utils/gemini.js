@@ -133,11 +133,14 @@ function initializeNewSession(profile = null, customPrompt = null) {
         try {
             const { getState } = require('./prepMaterials');
             const prepState = getState();
-            const folder = prepState.sourceFolder ? path.basename(prepState.sourceFolder) : '';
+            const enabledFolders = (prepState.sourceFolders || []).filter(f => f.enabled);
             prepFiles = [
-                ...(prepState.files || []).map(f => f.name),
-                ...(prepState.autoPrep || []).filter(f => f.enabled).map(f => f.name),
-                ...(folder ? [folder, ...prepState.sourceFolderFiles.map(f => `${folder}/${f.name}`)] : []), // the history title is the first entry
+                ...(prepState.files || []).filter(f => f.enabled !== false).map(f => f.name),
+                ...(prepState.autoPrepEnabled !== false ? (prepState.autoPrep || []).filter(f => f.enabled).map(f => f.name) : []),
+                ...enabledFolders.flatMap(folder => [
+                    folder.name,
+                    ...(folder.files || []).filter(file => file.enabled).map(file => `${folder.name}/${file.name}`),
+                ]),
             ];
         } catch {
             // ignore if prep materials are unavailable

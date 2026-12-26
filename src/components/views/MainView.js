@@ -362,7 +362,12 @@ export class MainView extends LitElement {
             </div>
 
             <section class="prep-section">
-                <prep-materials-panel></prep-materials-panel>
+                <prep-materials-panel
+                    .selectedProfile=${this.selectedProfile}
+                    @mode-change=${e => {
+                        if (e.detail?.mode) this.onProfileChange(e.detail.mode);
+                    }}
+                ></prep-materials-panel>
             </section>
 
             <my-facts-panel></my-facts-panel>

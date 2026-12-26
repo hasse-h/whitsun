@@ -335,38 +335,62 @@ function watchPendingMic(micDeviceId, generation) {
         generation,
         debounceTimer: null,
         starting: false,
+        retryRequested: false,
+        inFlight: null,
+        tryStartMic: null,
         onDeviceChange: null,
     };
-    const tryStartMic = async () => {
-        if (pendingMicWatcher !== watcher || watcher.generation !== captureGeneration || watcher.starting) return;
-        watcher.starting = true;
-        try {
-            let effectiveMicId = watcher.deviceId;
-            let micStream;
-            try {
-                micStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints(effectiveMicId));
-            } catch (firstErr) {
-                if (effectiveMicId !== 'default') {
-                    effectiveMicId = 'default';
-                    micStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints('default'));
-                } else {
-                    throw firstErr;
-                }
-            }
-            if (pendingMicWatcher !== watcher || watcher.generation !== captureGeneration) {
-                stopTracks(micStream);
-                return;
-            }
-            teardownPendingMic();
-            const micCapture = streamPcmToMain(micStream, 'send-mic-audio-content');
-            captures.push(micCapture);
-            await setupActiveMic(micCapture, effectiveMicId, generation);
-        } catch {
-            // Still no usable microphone; keep watching for the next devicechange.
-        } finally {
-            watcher.starting = false;
+    const tryStartMic = () => {
+        if (pendingMicWatcher !== watcher || watcher.generation !== captureGeneration) return Promise.resolve();
+        if (watcher.starting) {
+            watcher.retryRequested = true;
+            return watcher.inFlight || Promise.resolve();
         }
+        watcher.starting = true;
+        watcher.inFlight = (async () => {
+            try {
+                do {
+                    watcher.retryRequested = false;
+                    const requestedId = watcher.deviceId;
+                    try {
+                        let effectiveMicId = requestedId;
+                        let micStream;
+                        try {
+                            micStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints(effectiveMicId));
+                        } catch (firstErr) {
+                            if (effectiveMicId !== 'default') {
+                                effectiveMicId = 'default';
+                                micStream = await navigator.mediaDevices.getUserMedia(micAudioConstraints('default'));
+                            } else {
+                                throw firstErr;
+                            }
+                        }
+                        if (pendingMicWatcher !== watcher || watcher.generation !== captureGeneration) {
+                            stopTracks(micStream);
+                            return;
+                        }
+                        if (watcher.deviceId !== requestedId) {
+                            stopTracks(micStream);
+                            watcher.retryRequested = true;
+                            continue;
+                        }
+                        teardownPendingMic();
+                        const micCapture = streamPcmToMain(micStream, 'send-mic-audio-content');
+                        captures.push(micCapture);
+                        await setupActiveMic(micCapture, effectiveMicId, generation);
+                        return;
+                    } catch {
+                        // Still no usable microphone; keep watching for the next devicechange.
+                    }
+                } while (watcher.retryRequested && pendingMicWatcher === watcher && watcher.generation === captureGeneration);
+            } finally {
+                watcher.starting = false;
+                watcher.inFlight = null;
+            }
+        })();
+        return watcher.inFlight;
     };
+    watcher.tryStartMic = tryStartMic;
     watcher.onDeviceChange = () => {
         if (pendingMicWatcher !== watcher || watcher.generation !== captureGeneration) return;
         if (watcher.debounceTimer) clearTimeout(watcher.debounceTimer);
@@ -427,7 +451,20 @@ async function setupActiveMic(micCapture, deviceId, generation) {
 async function switchMicDevice(deviceId = 'default') {
     const nextId = typeof deviceId === 'string' && deviceId.trim() ? deviceId.trim() : 'default';
     preferencesCache = { ...preferencesCache, micDeviceId: nextId };
-    if (!activeMic) return { success: true, deviceId: nextId, active: false };
+    if (!activeMic) {
+        if (pendingMicWatcher && pendingMicWatcher.generation === captureGeneration) {
+            pendingMicWatcher.deviceId = nextId;
+            if (pendingMicWatcher.debounceTimer) {
+                clearTimeout(pendingMicWatcher.debounceTimer);
+                pendingMicWatcher.debounceTimer = null;
+            }
+            await pendingMicWatcher.tryStartMic();
+            if (activeMic) {
+                return { success: true, deviceId: activeMic.deviceId, active: true };
+            }
+        }
+        return { success: true, deviceId: nextId, active: false };
+    }
     return swapActiveMic(nextId, 'user');
 }
 
