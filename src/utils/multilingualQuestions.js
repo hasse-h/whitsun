@@ -21,7 +21,7 @@ const STARTERS = [
     'fortæl|fortell|forklar|beskriv',
     // Finnish: question words, and verbs with the question ending -ko/-kö ("voitteko", "pystyykö")
     'mitä|mikä|mitkä|mihin|missä|mistä|miksi|miten|milloin|minkä|minne|millainen|millaisia|millä|kuka|ketkä|kuinka|paljonko|montako|kumpi|kumman',
-    '\\p{L}+(?:tte|t|mme|vat|ivat|isi|aa|ee|ii|uu|oi|ui)ko(?:han|s)?|\\p{L}{2,}kö(?:hän|s)?|(?:voi|oli|sai|tuli|olen|voisi|saan|tiedän|haluan|tarvitsen|pystyn)ko(?:han)?',
+    '(?!(?:janko|franko|marko|niko|miko|vanko|banko)(?![\\p{L}\\p{M}\\p{N}]))\\p{L}+(?:tte|t|n|mme|vat|ivat|isi|aa|ee|ii|uu|oi|ui)ko(?:han|s)?|\\p{L}{2,}kö(?:hän|s)?|(?:voi|oli|sai|tuli)ko(?:han)?',
     'kerro|kertokaa|selitä|selittäkää|kuvaile|kuvailkaa|haluaisin (?:kuulla|tietää|ymmärtää)',
     // German
     'wer|wie(?! (?:gesagt|besprochen|vereinbart|erwähnt|angekündigt|immer|üblich))|wo|wann|warum|wieso|weshalb|wohin|woher|womit|wofür|wozu|worum|wodurch|welche[rsnm]?|inwiefern|inwieweit',
@@ -123,8 +123,10 @@ const isSmallTalkInOtherLanguage = clause => {
     const gm = norm.match(GREETING_LEAD);
     if (gm) {
         const tail = gm[1].trim();
-        if (SOCIAL.test(tail) || NAME_ONLY_TAIL.test(tail)) return true;
-        if (tail.includes('?') || asksInOtherLanguage(tail)) return false;
+        if (SOCIAL.test(tail)) return true;
+        if (asksInOtherLanguage(tail)) return false;
+        if (NAME_ONLY_TAIL.test(tail)) return true;
+        if (tail.includes('?')) return false;
     }
     return SOCIAL.test(norm);
 };
