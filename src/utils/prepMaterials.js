@@ -859,7 +859,7 @@ function applyPreset(id) {
         for (const entry of readAutoPrepEntries(store)) {
             const shouldEnable = !autoDisabled.has(entry.name);
             if (entry.enabled !== shouldEnable) {
-                store.autoPrepOverrides[entry.name] = { enabled: shouldEnable, mtimeMs: entry.mtimeMs };
+                store.autoPrepOverrides[entry.name] = { enabled: shouldEnable, mtimeMs: entry.mtimeMs, size: entry.sizeBytes };
             }
         }
         const activeFiles = new Set(Array.isArray(active.files) ? active.files : []);

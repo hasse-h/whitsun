@@ -690,3 +690,30 @@ test('presets: save, apply (switching sources and mode), and delete', async () =
         fs.rmSync(dirB, { recursive: true, force: true });
     }
 });
+
+test('presets: applying a preset restores per-file auto-prep choices', async () => {
+    const dir = prep.getAutoPrepDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'preset-auto.md');
+    fs.writeFileSync(file, 'Preset auto-prep content');
+    let presetId;
+    try {
+        await prep.toggleAutoPrep('preset-auto.md', false);
+        const saved = await prep.savePreset('Auto-prep preset', 'discussant');
+        presetId = saved.appliedPreset.id;
+        await prep.toggleAutoPrep('preset-auto.md', true);
+        const applied = await prep.applyPreset(presetId);
+        assert.equal(applied.autoPrep.find(f => f.name === 'preset-auto.md').enabled, false);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Preset auto-prep content/);
+
+        await prep.toggleAutoPrep('preset-auto.md', true);
+        const enabled = await prep.savePreset('Auto-prep enabled preset', 'discussant');
+        await prep.toggleAutoPrep('preset-auto.md', false);
+        const restored = await prep.applyPreset(enabled.appliedPreset.id);
+        assert.equal(restored.autoPrep.find(f => f.name === 'preset-auto.md').enabled, true);
+        await prep.deletePreset(enabled.appliedPreset.id);
+    } finally {
+        if (presetId) await prep.deletePreset(presetId);
+        fs.rmSync(file, { force: true });
+    }
+});
