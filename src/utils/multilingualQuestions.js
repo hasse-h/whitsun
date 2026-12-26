@@ -16,7 +16,7 @@ const STARTERS = [
     '(?:kan|kunde|skulle|vill|har|hade|är|får|ska|måste|behöver|tror|tycker|menar|finns|går|använder|vet) (?:ni|du|vi|man|det|den|de|han|hon|er|din|ditt|era|någon|något)',
     'berätta|förklara|beskriv|(?:ge|visa) (?:mig|oss)|jag undrar|(?:jag|vi) (?:skulle vilja|vill gärna) (?:veta|höra|förstå)',
     // Danish and Norwegian
-    'hvad|hva|hvem|hvor|hvorfor|hvordan|hvornår|hvilken|hvilket|hvilke',
+    'hvad|hva|hvem|hvor|hvorfor|hvordan|hvornår|når (?:kan|skal|vil|har|er|kommer|leverer|starter|begynner|trenger)|hvilken|hvilket|hvilke',
     '(?:kan|kunne|vil|ville|har|er|skal|må|tror|synes|bruger|bruker) (?:I|dere|du|vi|man|det|den|de)',
     'fortæl|fortell|forklar|beskriv',
     // Finnish: question words, and verbs with the question ending -ko/-kö ("voitteko", "pystyykö")
@@ -24,7 +24,7 @@ const STARTERS = [
     '\\p{L}+(?:tte|t|n|mme|vat|ivat|isi|aa|ee|ii|uu|oi|ui)ko(?:han|s)?|\\p{L}{2,}kö(?:hän|s)?|(?:voi|oli|sai|tuli)ko(?:han)?',
     'kerro|kertokaa|selitä|selittäkää|kuvaile|kuvailkaa|haluaisin (?:kuulla|tietää|ymmärtää)',
     // German
-    'wer|wie|wo|wann|warum|wieso|weshalb|wohin|woher|womit|wofür|wozu|worum|wodurch|welche[rsnm]?|inwiefern|inwieweit',
+    'wer|wie(?! (?:gesagt|besprochen|vereinbart|erwähnt|angekündigt|immer|üblich))|wo|wann|warum|wieso|weshalb|wohin|woher|womit|wofür|wozu|worum|wodurch|welche[rsnm]?|inwiefern|inwieweit',
     'was (?:ist|sind|war|waren|hat|haben|halten|kostet|kosten|macht|machen|meinen|meinst|denken|denkst|würde|würden|passiert|bedeutet|wäre|für|genau|kann|können|muss|müssen|soll|sollen|sollte|sollten|gibt|spricht|braucht|brauchen|bietet|bieten|unterscheidet)',
     '(?:können|könnten|könntest|kannst|kann|haben|hätten|habt|hast|sind|seid|bist|ist|würden|würdest|wollen|willst|möchten|möchtest|dürfen|darf|soll|sollen|sollten|müssen|muss|gibt|wäre|wären|wissen|kennen|nutzen|verwenden|arbeiten|sehen) (?:sie|du|ihr|wir|ich|es|man|das|die|der|er|ein|eine|ihre?|deine?|eure?)',
     '(?:erzählen|erklären|beschreiben|sagen|zeigen|geben) sie|erzähl|erklär|beschreib|sag mal|ich (?:würde|möchte) gerne? (?:wissen|hören|verstehen)|mich (?:würde interessieren|interessiert)',
@@ -34,15 +34,15 @@ const STARTERS = [
     'co (?:to|jest|pan|pani|państwo|się|by|było|będzie|macie|masz|oznacza|dalej|jeszcze|dokładnie|konkretnie|najbardziej|sądzi\\p{L}*|myśli\\p{L}*|robi\\p{L}*|może\\p{L}*|proponuj\\p{L}*)',
     'proszę (?:powiedzieć|opowiedzieć|wyjaśnić|opisać)|opowiedz(?:cie)?|powiedz(?:cie)?|wyjaśnij(?:cie)?|opisz(?:cie)?|chciał(?:a)?bym (?:wiedzieć|usłyszeć|zrozumieć)|(?:mógłby|mogłaby|może) (?:pan|pani)|(?:możesz|możecie) \\p{L}+',
     // French
-    'quoi|qui|que|où|pourquoi|combien|quel|quelle|quels|quelles|lequel|laquelle|est-ce(?: que)?|qu.est-ce(?: que| qui)?',
+    'quoi|qui|que|où|quand (?:est-ce|pouvez(?:-vous)?|pouvons(?:-nous)?|livrez(?:-vous)?|commence|sort|sera|allez(?:-vous)?|avez(?:-vous)?)|pourquoi|combien|quel|quelle|quels|quelles|lequel|laquelle|est-ce(?: que)?|qu.est-ce(?: que| qui)?',
     'quand (?:est-ce|est|pouvez|allez|sera|serez|avez|prévoyez|pensez|commence|commencez)',
     'comment (?:vous|tu|nous|ça|cela|est|sont|se|fait|faites|allez|avez|pouvez|peut|gérez|fonctionne|voyez|marche|pensez|comptez|évaluez|expliquez|votre|vos)',
     '(?:pouvez|pourriez|avez|êtes|savez|voulez|seriez|auriez|pensez|utilisez|connaissez|faites|allez)[- ]vous|(?:peux|pourrais|as|es|sais|veux|penses)-tu|(?:peut|doit|pourrait)-on',
     '(?:expliquez|parlez|racontez|décrivez|dites|donnez|montrez|présentez|explique|raconte|décris|dis)(?:[- ](?:moi|nous))?|(?:je|nous) (?:voudrais|voudrions|aimerais|aimerions) (?:savoir|comprendre|entendre|connaître)',
     // Spanish: the accents tell "qué" (what) from "que" (that)
     '(?:a |de |con |por |para |en )?(?:qué|quién|quiénes|cuál|cuáles)|cuándo|dónde|cómo|cuánto|cuánta|cuántos|cuántas',
-    '(?:me |nos )?(?:puede|puedes|podría|podrías|pueden|podrían) (?:usted|ustedes|explicar\\p{L}*|contar\\p{L}*|decir\\p{L}*|describir\\p{L}*|hablar\\p{L}*|dar\\p{L}*|mostrar\\p{L}*)',
-    'explíca(?:me|nos)|explíque(?:me|nos)|cuénta(?:me|nos)|cuénte(?:me|nos)|hábla(?:me|nos)|háble(?:me|nos)|dígame|díganos|dime|describa|me gustaría (?:saber|entender|escuchar|conocer)',
+    '(?:me |nos )?(?:puede|puedes|podría|podrías|pueden|podrían|tiene|tienen|tienes) (?:usted|ustedes|tú|explicar\\p{L}*|contar\\p{L}*|decir\\p{L}*|describir\\p{L}*|hablar\\p{L}*|dar\\p{L}*|mostrar\\p{L}*)',
+    'explíca(?:me|nos)|explíque(?:me|nos)|cuénta(?:me|nos)|cuénte(?:me|nos)|hábla(?:me|nos)|háble(?:me|nos)|dígame|díganos|dime (?:por favor|si|qué|cómo|cuándo|cuál|más|sobre|algo)|describa|me gustaría (?:saber|entender|escuchar|conocer)',
 ];
 const ASK = anyOf(STARTERS);
 
@@ -111,6 +111,19 @@ const SOCIAL = anyOf(
     START,
     '[\\s.!?,]*$'
 );
-const isSmallTalkInOtherLanguage = clause => SOCIAL.test(String(clause || '').normalize('NFC'));
+const GREETING_LEAD =
+    /^[\s"'«„“”¿¡(-]*(?:hej|hejsan|hallå|god (?:morgon|kväll|dag|morgen|aften)|hei|moi|terve|hyvää (?:huomenta|päivää|iltaa)|hallo|guten (?:tag|morgen|abend)|grüß gott|cześć|dzień dobry|dobry wieczór|bonjour|bonsoir|salut|hola|buen(?:os|as) (?:días|tardes|noches))[\s,!:]+(.+)$/iu;
+
+// H3: a greeting followed by a question ("Hej vad kostar?", "Hei paljonko maksaa?", "Hola cuánto cuesta?") is never small talk.
+const isSmallTalkInOtherLanguage = clause => {
+    const norm = String(clause || '').normalize('NFC').trim();
+    if (!norm) return false;
+    const gm = norm.match(GREETING_LEAD);
+    if (gm) {
+        const tail = gm[1].trim();
+        if (tail.includes('?') || asksInOtherLanguage(tail)) return false;
+    }
+    return SOCIAL.test(norm);
+};
 
 module.exports = { asksInOtherLanguage, objectsInOtherLanguage, isSmallTalkInOtherLanguage };

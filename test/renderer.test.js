@@ -321,7 +321,7 @@ test('automatic live mic switching: track ended re-acquires microphone mid-call 
     const constraintsSeen = [];
     r.media.getUserMedia = async constraints => {
         constraintsSeen.push(constraints);
-        if (failPinned && constraints?.audio?.deviceId?.ideal === 'airpods-id') {
+        if (failPinned && constraints?.audio?.deviceId?.exact === 'airpods-id') {
             throw new Error('Device disconnected');
         }
         const track = {
@@ -329,7 +329,7 @@ test('automatic live mic switching: track ended re-acquires microphone mid-call 
             readyState: 'live',
             label: constraints?.audio?.deviceId ? 'AirPods Pro' : 'MacBook Pro Microphone',
             stopped: false,
-            getSettings: () => ({ deviceId: constraints?.audio?.deviceId?.ideal || 'default', groupId: 'g1' }),
+            getSettings: () => ({ deviceId: constraints?.audio?.deviceId?.exact || 'default', groupId: 'g1' }),
             addEventListener: (ev, fn) => {
                 if (ev === 'ended') endedHandlers.push(fn);
             },
@@ -344,7 +344,7 @@ test('automatic live mic switching: track ended re-acquires microphone mid-call 
 
     const res = plain(await r.daddy.startCapture());
     assert.equal(res.success, true);
-    assert.equal(constraintsSeen[0].audio.deviceId.ideal, 'airpods-id');
+    assert.equal(constraintsSeen[0].audio.deviceId.exact, 'airpods-id');
 
     // Pinned AirPods disconnect mid-call -> track 'ended' fires -> falls back to default mic
     failPinned = true;
@@ -353,5 +353,86 @@ test('automatic live mic switching: track ended re-acquires microphone mid-call 
 
     assert.equal(constraintsSeen.length, 3, 'tried pinned id, then fell back to system default');
     assert.equal(constraintsSeen[2].audio.deviceId, undefined, 'fallback uses system default constraints');
+    r.daddy.stopCapture();
+});
+
+
+test('H2: explicit user switchMicDevice is not overridden by a concurrent devicechange event', async () => {
+    const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'mic_only', micDeviceId: 'default' } });
+    const listeners = new Map();
+    let defaultDev = { deviceId: 'default', kind: 'audioinput', groupId: 'g-mac', label: 'Default - MacBook Mic' };
+    r.sandbox.navigator.mediaDevices.enumerateDevices = async () => [defaultDev];
+    r.sandbox.navigator.mediaDevices.addEventListener = (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
+    };
+    r.sandbox.navigator.mediaDevices.removeEventListener = (ev, fn) => listeners.get(ev)?.delete(fn);
+
+    const seen = [];
+    let pendingUser = null;
+    r.media.getUserMedia = async constraints => {
+        const id = constraints?.audio?.deviceId?.exact || 'default';
+        seen.push(id);
+        if (id === 'usb-mic') {
+            pendingUser = deferred();
+            await pendingUser.promise;
+        }
+        const track = {
+            kind: 'audio',
+            readyState: 'live',
+            label: id,
+            getSettings: () => ({ deviceId: id, groupId: id }),
+            addEventListener() {},
+            removeEventListener() {},
+            stop() {
+                this.readyState = 'ended';
+            },
+        };
+        return { getTracks: () => [track], getAudioTracks: () => [track], getVideoTracks: () => [] };
+    };
+
+    assert.equal(plain(await r.daddy.startCapture()).success, true);
+    const userSwitch = r.daddy.switchMicDevice('usb-mic');
+    await tick();
+    // devicechange fires while user's USB mic is still opening
+    defaultDev = { deviceId: 'default', kind: 'audioinput', groupId: 'g-airpods', label: 'Default - AirPods' };
+    for (const fn of listeners.get('devicechange') || []) fn();
+    await new Promise(resolve => setTimeout(resolve, 250));
+    pendingUser.resolve();
+    const res = plain(await userSwitch);
+    assert.equal(res.success, true);
+    assert.equal(res.deviceId, 'usb-mic');
+    assert.deepEqual(seen, ['default', 'usb-mic'], 'automatic devicechange did not override user choice');
+    r.daddy.stopCapture();
+});
+
+test('L2: a throwing replaceStream stops the newly acquired microphone stream so nothing leaks', async () => {
+    const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'mic_only', micDeviceId: 'default' } });
+    let count = 0;
+    const streams = [];
+    r.sandbox.AudioContext = class {
+        constructor() {
+            this.destination = {};
+        }
+        createMediaStreamSource() {
+            if (++count === 2) throw new Error('AudioContext closed');
+            return { connect() {}, disconnect() {} };
+        }
+        createScriptProcessor() {
+            return { connect() {}, disconnect() {} };
+        }
+        close() {
+            return Promise.resolve();
+        }
+    };
+    r.media.getUserMedia = async () => {
+        const s = fakeStream({ video: false });
+        streams.push(s);
+        return s;
+    };
+    assert.equal(plain(await r.daddy.startCapture()).success, true);
+    const res = plain(await r.daddy.switchMicDevice('other-mic'));
+    assert.equal(res.success, false);
+    assert.equal(streams[1].stopped, 1, 'leaked stream was stopped on replaceStream failure');
     r.daddy.stopCapture();
 });

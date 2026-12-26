@@ -182,3 +182,16 @@ test('F3: interrupted answers are labelled in the history Markdown', () => {
     assert.match(md, /\*\*Answer:\*\*\n\nIt keeps order\./);
     assert.equal(storage.getSession(id).conversationHistory[0].interrupted, true);
 });
+
+
+test('H4: legacy saved speaker_only preference without micDeviceId migrates once to both, while explicit speaker_only is preserved', () => {
+    const prefsPath = path.join(storage.getConfigDir(), 'preferences.json');
+    fs.writeFileSync(prefsPath, JSON.stringify({ audioMode: 'speaker_only', selectedProfile: 'discussant' }));
+    const upgraded = storage.getPreferences();
+    assert.equal(upgraded.audioMode, 'both');
+    assert.equal(upgraded.audioModeMigratedToBoth, true);
+
+    // Explicit user choice back to speaker_only is respected afterwards
+    storage.updatePreference('audioMode', 'speaker_only');
+    assert.equal(storage.getPreferences().audioMode, 'speaker_only');
+});

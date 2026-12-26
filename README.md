@@ -53,7 +53,7 @@ Meeting Chat (AX helper)  ──► MeetingChatReader.swift (macOS Accessibility
 
 - **Automatic Language Detection**: Both primary and microphone STT sessions use `buildSttConfig` without forcing `languageCodes`, enabling automatic multilingual detection across Swedish, Finnish, English, German, Polish, and other languages without changing settings mid-call. In native Live mode (`vertexMode: 'live'`), `speechConfig` is omitted when language is `auto` or in `general_call` mode.
 - **Multilingual Question & Request Gating**: `src/utils/multilingualQuestions.js` and `src/utils/discussionMemory.js` recognise questions with `?` in any language as well as unpunctuated spoken questions and requests in English, Swedish, Danish, Norwegian, Finnish, German, Polish, French, and Spanish, while filtering out greetings and small talk.
-- **Meeting-Chat Capture**: On macOS, `src/native/MeetingChatReader.swift` (invoked via `src/utils/chatWatcher.js`) reads incoming chat messages from Google Meet, Zoom, and Microsoft Teams using macOS Accessibility APIs. Chat questions queue cleanly behind spoken answers so they never interrupt a live spoken turn, and in `general_call` / `auto` mode replies match the chat message's language.
+- **Meeting-Chat Capture**: On macOS, `src/native/MeetingChatReader.swift` (invoked via `src/utils/chatWatcher.js`) reads incoming chat messages from Google Meet and Microsoft Teams using macOS Accessibility APIs (active in cascade mode). Chat questions queue cleanly behind spoken answers so they never interrupt a live spoken turn, and in `general_call` / `auto` mode replies match the chat message's language.
 
 ---
 
@@ -84,7 +84,7 @@ Whitsun grounds answers in local reference materials managed by `src/utils/prepM
   - Scheduled `GoAway` reconnects wait for the speaker to finish the sentence when time allows, carry over interim words across the swap, and replay unacknowledged PCM audio from the ring buffer so questions are never clipped.
   - `LiveWatchdog` detects stalled STT sockets during voiced speech and reconnects with exponential backoff, seeding fresh sessions from `DiscussionMemory`.
 - **Fast Hedge Race**: If the primary answer model (`gemini-helium`) has not emitted visible text within `vertexHedgeMs` (default 2,000 ms), `src/utils/modelRace.js` races a faster backup model while preserving silence-judgement rules.
-- **Inline Mermaid Diagrams**: Validated and rendered in-app via `src/utils/diagrams.js` and `src/components/views/diagramViewer.js`, with one-click AI repair (`diagram:repair`) if a diagram has a syntax error.
+- **Inline Mermaid Diagrams**: Validated and rendered in-app via `src/utils/diagrams.js` and `src/components/views/diagramViewer.js`, with automatic AI repair (`diagram:repair`) if a diagram has a syntax error.
 
 ---
 
@@ -120,7 +120,7 @@ npm install
 npm run build:chat-reader   # compiles src/native/MeetingChatReader.swift on macOS
 npm start                   # run in development
 npm run package             # package Whitsun.app via Electron Forge
-npm run make                # build distributable DMG/ZIP
+npm run make                # build distributable DMG on macOS
 ```
 
 ### Test Suites
@@ -135,3 +135,20 @@ npm run test:ux
 node scripts/live-call-multilingual-test.mjs --dry-run
 node scripts/live-call-multilingual-test.mjs --mode all
 ```
+
+---
+
+## macOS Permissions & Troubleshooting
+
+On first launch on macOS, grant the following permissions in **System Settings → Privacy & Security**:
+1. **Screen & System Audio Recording**: required by `SystemAudioDump` to capture the other party's call audio.
+2. **Microphone**: required for `both` (default) and `mic_only` modes so Whitsun hears your side of the conversation.
+3. **Accessibility** (optional): required for `MeetingChatReader` to read Google Meet and Microsoft Teams chat messages in cascade mode. If chat messages are not detected, ensure Whitsun is enabled in Accessibility and that the meeting chat pane is visible on screen.
+
+Note: Using headphones (or AirPods as Output + MacBook built-in mic as Input) avoids speaker echo bleeding into the microphone channel.
+
+---
+
+## Licence & Attribution
+
+Whitsun is licensed under the **GNU General Public License v3.0 (GPL-3.0)** (see `LICENSE`). It is a fork of [`sohzm/cheating-daddy`](https://github.com/sohzm/cheating-daddy).

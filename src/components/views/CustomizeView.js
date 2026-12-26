@@ -515,6 +515,9 @@ export class CustomizeView extends LitElement {
             this.selectedImageQuality = defaults.selectedImageQuality;
             this.audioMode = defaults.audioMode;
             this.micDeviceId = defaults.micDeviceId;
+            if (typeof cheatingDaddy.switchMicDevice === 'function') {
+                cheatingDaddy.switchMicDevice(defaults.micDeviceId).catch(() => {});
+            }
             this.fontSize = defaults.fontSize;
             this.googleSearchEnabled = defaults.googleSearchEnabled;
             this.answerChatQuestions = defaults.answerChatQuestions;

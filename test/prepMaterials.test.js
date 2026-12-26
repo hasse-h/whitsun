@@ -462,3 +462,22 @@ test('source folder: loads supported files, skips hidden/node_modules, saves pro
 test('source folder rejects Whitsun own app data directory', async () => {
     await assert.rejects(() => prep.setSourceFolder(prep.getPrepDir()), /own data directory/i);
 });
+
+
+test('M5/M6: subfolder named formula does not turn brief into formula_sheet, and source folder files do not pollute my_facts', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-m56-'));
+    try {
+        fs.mkdirSync(path.join(dir, 'formula1-client'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'formula1-client', 'brief.md'), 'Client race telemetry brief.');
+        fs.writeFileSync(path.join(dir, 'notes.md'), '# My facts\n- I built a rocket engine at Acme Corp.');
+
+        await prep.setSourceFolder(dir, 'Client F1');
+        const ctx = prep.getPrepContextForPrompt();
+        assert.match(ctx, /<prep_material name="formula1-client\/brief\.md">/);
+        assert.doesNotMatch(ctx, /<formula_sheet name="formula1-client\/brief\.md">/);
+        assert.doesNotMatch(ctx, /<my_facts>[sS]*rocket engine/);
+    } finally {
+        await prep.clearSourceFolder();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

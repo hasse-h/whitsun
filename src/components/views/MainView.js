@@ -327,8 +327,8 @@ export class MainView extends LitElement {
             <div class="mode-switcher" role="group" aria-label="Call Mode">
                 <button
                     type="button"
-                    class="mode-btn ${this.selectedProfile !== 'general_call' ? 'active' : ''}"
-                    aria-pressed=${this.selectedProfile !== 'general_call' ? 'true' : 'false'}
+                    class="mode-btn ${this.selectedProfile === 'discussant' || this.selectedProfile === 'interview' ? 'active' : ''}"
+                    aria-pressed=${this.selectedProfile === 'discussant' || this.selectedProfile === 'interview' ? 'true' : 'false'}
                     @click=${() => this.onProfileChange('discussant')}
                 >
                     Technical Interview

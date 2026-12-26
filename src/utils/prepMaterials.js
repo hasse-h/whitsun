@@ -20,10 +20,13 @@ const AUTO_PREP_EXTS = ['md', 'txt'];
 const AUTO_PREP_ACTIVE_WINDOW_MS = 24 * 60 * 60 * 1000; // auto-enable packs modified within 24h
 const MAX_FOLDER_FILES = 40;
 const MAX_FOLDER_DEPTH = 2;
+const MAX_FOLDER_ENTRIES_VISITED = 2000;
+const FOLDER_LIST_CACHE_TTL_MS = 5000;
 const MAX_SOURCE_PROFILES = 12;
 const SYNC_TEXT_EXTS = new Set(['txt', 'md', 'markdown', 'html', 'htm', 'csv', 'json']);
 const SKIP_FOLDER_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'coverage', 'target', '__pycache__']);
-const sourceFolderCache = new Map(); // key: absPath:mtimeMs:size -> parsed entry
+const sourceFolderCache = new Map(); // key: absPath -> { mtimeMs, sizeBytes, entry }
+let folderListCache = { folder: null, ts: 0, candidates: [] };
 
 function getPrepDir() {
     if (process.env.DISCUSSANT_PREP_DIR) return process.env.DISCUSSANT_PREP_DIR;
@@ -109,7 +112,7 @@ function escapeContent(text) {
 }
 
 // A file such as "formulas.md" or "ranking-formula-sheet.txt" is the user's checked formula sheet.
-const isFormulaSheet = name => /formula/i.test(name);
+const isFormulaSheet = name => /formula/i.test(path.basename(String(name || '')));
 
 function truncate(text, max) {
     if (text.length <= max) return { text, truncated: false };
@@ -396,9 +399,13 @@ function validateSourceFolderPath(folderPath) {
     return absPath;
 }
 
-function listFolderCandidates(folderPath) {
+function listFolderCandidates(folderPath, { bypassCache = false } = {}) {
     if (!folderPath || isInsideAppDataDir(folderPath)) return [];
     const rootReal = realpathOrResolve(folderPath);
+    const now = Date.now();
+    if (!bypassCache && folderListCache.folder === rootReal && now - folderListCache.ts < FOLDER_LIST_CACHE_TTL_MS) {
+        return folderListCache.candidates;
+    }
     let rootStat;
     try {
         rootStat = fs.statSync(rootReal);
@@ -408,7 +415,9 @@ function listFolderCandidates(folderPath) {
     }
 
     const candidates = [];
+    let visited = 0;
     const walk = (dir, depth) => {
+        if (visited >= MAX_FOLDER_ENTRIES_VISITED) return;
         let entries;
         try {
             entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -416,6 +425,7 @@ function listFolderCandidates(folderPath) {
             return;
         }
         for (const entry of entries) {
+            if (visited++ >= MAX_FOLDER_ENTRIES_VISITED) break;
             const name = entry.name;
             if (!name || name.startsWith('.')) continue;
             const fullPath = path.join(dir, name);
@@ -455,7 +465,9 @@ function listFolderCandidates(folderPath) {
 
     walk(rootReal, 0);
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || a.relPath.localeCompare(b.relPath));
-    return candidates.slice(0, MAX_FOLDER_FILES);
+    const sliced = candidates.slice(0, MAX_FOLDER_FILES);
+    folderListCache = { folder: rootReal, ts: now, candidates: sliced };
+    return sliced;
 }
 
 function extractTextSync(filePath, ext) {
@@ -476,22 +488,47 @@ function extractTextSync(filePath, ext) {
     }
 }
 
-function cacheKeyFor(c) {
-    return `${c.absPath}:${c.mtimeMs}:${c.sizeBytes}`;
-}
+const pendingFolderReparses = new Set();
 
 function readSourceFolderEntries(store = readStore()) {
     if (!store.sourceFolder) return [];
     const candidates = listFolderCandidates(store.sourceFolder);
     const items = [];
     for (const c of candidates) {
-        const key = cacheKeyFor(c);
-        const cached = sourceFolderCache.get(key);
-        if (cached) {
-            items.push(cached);
+        const cached = sourceFolderCache.get(c.absPath);
+        const fresh = cached && cached.mtimeMs === c.mtimeMs && cached.sizeBytes === c.sizeBytes;
+        if (fresh) {
+            items.push(cached.entry);
             continue;
         }
-        if (!SYNC_TEXT_EXTS.has(c.ext)) continue;
+        if (!SYNC_TEXT_EXTS.has(c.ext)) {
+            if (cached?.entry) items.push(cached.entry);
+            if (!pendingFolderReparses.has(c.absPath)) {
+                pendingFolderReparses.add(c.absPath);
+                parseFile(c.absPath)
+                    .then(parsed => {
+                        sourceFolderCache.set(c.absPath, {
+                            mtimeMs: c.mtimeMs,
+                            sizeBytes: c.sizeBytes,
+                            entry: {
+                                name: c.relPath,
+                                baseName: c.name,
+                                ext: c.ext,
+                                path: c.absPath,
+                                sizeBytes: c.sizeBytes,
+                                charCount: parsed.charCount,
+                                truncated: parsed.truncated,
+                                mtimeMs: c.mtimeMs,
+                                preview: parsed.text.slice(0, PREVIEW_CHARS),
+                                _text: parsed.text,
+                            },
+                        });
+                    })
+                    .catch(() => {})
+                    .finally(() => pendingFolderReparses.delete(c.absPath));
+            }
+            continue;
+        }
         try {
             const raw = (extractTextSync(c.absPath, c.ext) || '').replace(/\u0000/g, '').trim();
             if (!raw) continue;
@@ -508,10 +545,10 @@ function readSourceFolderEntries(store = readStore()) {
                 preview: text.slice(0, PREVIEW_CHARS),
                 _text: text,
             };
-            sourceFolderCache.set(key, entry);
+            sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry });
             items.push(entry);
         } catch {
-            // skip unreadable or malformed files
+            if (cached?.entry) items.push(cached.entry);
         }
     }
     return items;
@@ -520,14 +557,13 @@ function readSourceFolderEntries(store = readStore()) {
 async function refreshSourceFolder(folderOverride = null) {
     const folder = folderOverride !== null ? folderOverride : readStore().sourceFolder;
     if (!folder) return { entries: [], errors: [] };
-    const candidates = listFolderCandidates(folder);
+    const candidates = listFolderCandidates(folder, { bypassCache: true });
     const errors = [];
     const entries = [];
     for (const c of candidates) {
-        const key = cacheKeyFor(c);
-        const cached = sourceFolderCache.get(key);
-        if (cached) {
-            entries.push(cached);
+        const cached = sourceFolderCache.get(c.absPath);
+        if (cached && cached.mtimeMs === c.mtimeMs && cached.sizeBytes === c.sizeBytes) {
+            entries.push(cached.entry);
             continue;
         }
         try {
@@ -544,9 +580,10 @@ async function refreshSourceFolder(folderOverride = null) {
                 preview: parsed.text.slice(0, PREVIEW_CHARS),
                 _text: parsed.text,
             };
-            sourceFolderCache.set(key, entry);
+            sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry });
             entries.push(entry);
         } catch (err) {
+            if (cached?.entry) entries.push(cached.entry);
             errors.push({ name: c.relPath, error: err.message });
         }
     }
@@ -574,6 +611,7 @@ async function setSourceFolder(folderPath, profileName = '') {
 }
 
 function clearSourceFolder() {
+    folderListCache = { folder: null, ts: 0, candidates: [] };
     return withStoreLock(() => {
         const store = readStore();
         store.sourceFolder = null;
@@ -681,7 +719,7 @@ function promptItems(store = readStore()) {
         if (f.enabled) items.push({ name: f.name, text: f._text });
     }
     for (const f of readSourceFolderEntries(store)) {
-        items.push({ name: f.name, text: f._text });
+        items.push({ name: f.name, text: f._text, fromSourceFolder: true });
     }
     return items;
 }
@@ -694,7 +732,7 @@ function getGlossarySources() {
 
 function getPrepContextForPrompt(now = new Date()) {
     const items = promptItems();
-    const { included: facts, stored } = buildFacts(items.filter(f => !isFormulaSheet(f.name)));
+    const { included: facts, stored } = buildFacts(items.filter(f => !isFormulaSheet(f.name) && !f.fromSourceFolder));
     const aboutMe = getAboutMeContext();
     if (!items.length && !facts.length && !aboutMe) return '';
 
@@ -872,7 +910,7 @@ function registerPrepIpcHandlers(ipcMain, dialog, { getParentWindow = parentWind
 
     // My Facts section
     const myFacts = require('./myFactsStore');
-    const factsState = () => myFacts.getMyFactsState(promptItems().filter(f => !isFormulaSheet(f.name)));
+    const factsState = () => myFacts.getMyFactsState(promptItems().filter(f => !isFormulaSheet(f.name) && !f.fromSourceFolder));
     const factText = text => {
         if (typeof text !== 'string' || text.length > 5000) throw new Error('Expected a fact text');
         return text;

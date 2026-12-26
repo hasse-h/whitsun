@@ -219,3 +219,18 @@ test('multilingual question and request detection works for Swedish, Finnish, Ge
         assert.equal(isQuestion(q), true, `expected question: ${q}`);
     }
 });
+
+
+test('H3/M7: greeting plus short question is not dropped as small talk, and false positives stay statements', () => {
+    const { isSmallTalkTurn } = require('../src/utils/discussionMemory');
+    for (const q of ['Hej vad kostar?', 'Hei paljonko maksaa?', 'Hallo was kostet?', 'Cześć ile kosztuje?', 'Hola cuánto cuesta?']) {
+        assert.equal(isSmallTalkTurn(q), false, `must not drop as small talk: ${q}`);
+        assert.equal(isQuestion(q), true, `expected question: ${q}`);
+    }
+    for (const q of ['Når kan dere levere', 'Quand livrez-vous', 'Tienen ustedes soporte']) {
+        assert.equal(isQuestion(q), true, `expected multilingual question: ${q}`);
+    }
+    for (const stmt of ['Wie gesagt, wir schicken das morgen.', 'Wie besprochen starten wir Montag.', 'Dime a dozen in this market.']) {
+        assert.equal(isQuestion(stmt), false, `must not misclassify statement as question: ${stmt}`);
+    }
+});

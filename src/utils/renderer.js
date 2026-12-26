@@ -154,7 +154,7 @@ const stopTracks = stream => stream && stream.getTracks().forEach(track => track
 
 function micAudioConstraints(deviceId) {
     const base = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
-    if (deviceId && deviceId !== 'default') base.deviceId = { ideal: deviceId };
+    if (deviceId && deviceId !== 'default') base.deviceId = { exact: deviceId };
     return { audio: base, video: false };
 }
 
@@ -224,6 +224,7 @@ function teardownActiveMic() {
     activeMic = null;
     if (!mic) return;
     if (mic.debounceTimer) clearTimeout(mic.debounceTimer);
+    if (mic.retryTimer) clearTimeout(mic.retryTimer);
     detachMicTrackListener(mic);
     if (mic.onDeviceChange && typeof navigator.mediaDevices?.removeEventListener === 'function') {
         navigator.mediaDevices.removeEventListener('devicechange', mic.onDeviceChange);
@@ -231,15 +232,19 @@ function teardownActiveMic() {
 }
 
 // Seamlessly swaps the microphone MediaStream inside the active AudioContext/ScriptProcessor without stopping capture or STT.
-async function swapActiveMic(targetDeviceId, reason = 'switch') {
+async function swapActiveMic(targetDeviceId, reason = 'switch', { retryOnFail = true } = {}) {
     const mic = activeMic;
     if (!mic || mic.generation !== captureGeneration) return { success: false, error: 'No active microphone capture' };
+    const desiredId = targetDeviceId || 'default';
+    if (reason === 'user') mic.deviceId = desiredId; // H2: record user intent before any await
     if (mic.switching) {
-        mic.pendingSwap = { targetDeviceId, reason };
+        // Never let an automatic devicechange overwrite a queued explicit user choice
+        if (reason === 'user' || mic.pendingSwap?.reason !== 'user') {
+            mic.pendingSwap = { targetDeviceId: desiredId, reason };
+        }
         return { success: true, queued: true };
     }
     mic.switching = true;
-    const desiredId = targetDeviceId || 'default';
     try {
         let nextStream;
         let effectiveId = desiredId;
@@ -257,8 +262,14 @@ async function swapActiveMic(targetDeviceId, reason = 'switch') {
             stopTracks(nextStream);
             return { success: false, cancelled: true };
         }
+        // L2: release nextStream if replaceStream throws so no mic track leaks
+        try {
+            mic.capture.replaceStream(nextStream);
+        } catch (replaceErr) {
+            stopTracks(nextStream);
+            throw replaceErr;
+        }
         mic.deviceId = effectiveId;
-        mic.capture.replaceStream(nextStream);
         attachMicTrackListener(mic, nextStream);
         const defaultDesc = await getDefaultMicDescriptor();
         if (activeMic === mic && mic.generation === captureGeneration) {
@@ -269,13 +280,26 @@ async function swapActiveMic(targetDeviceId, reason = 'switch') {
         return { success: true, deviceId: effectiveId, label };
     } catch (err) {
         console.warn(`Live microphone switch (${reason}) failed:`, err);
+        if (reason === 'ended' && retryOnFail && activeMic === mic && mic.generation === captureGeneration) {
+            mic.retryTimer = setTimeout(() => {
+                mic.retryTimer = null;
+                if (activeMic === mic && mic.generation === captureGeneration) {
+                    swapActiveMic('default', 'ended', { retryOnFail: false }).catch(() => {});
+                }
+            }, 1000);
+        } else if (reason === 'ended' && activeMic === mic && mic.generation === captureGeneration) {
+            cheatingDaddy.setStatus(MIC_UNAVAILABLE_WARNING);
+        }
         return { success: false, error: err.message };
     } finally {
         mic.switching = false;
         if (mic.pendingSwap && activeMic === mic && mic.generation === captureGeneration) {
             const next = mic.pendingSwap;
             mic.pendingSwap = null;
-            swapActiveMic(next.targetDeviceId, next.reason).catch(() => {});
+            // Do not let a stale automatic swap override an explicit user selection
+            if (next.reason === 'user' || mic.deviceId === 'default' || mic.track?.readyState === 'ended') {
+                swapActiveMic(next.targetDeviceId, next.reason).catch(() => {});
+            }
         }
     }
 }
@@ -390,6 +414,7 @@ async function startCapture(screenshotIntervalSeconds = 5, imageQuality = 'mediu
                 const micCapture = streamPcmToMain(micStream, 'send-mic-audio-content');
                 captures.push(micCapture);
                 await setupActiveMic(micCapture, effectiveMicId, generation);
+                if (cancelled()) return cancelledResult;
             } catch (micError) {
                 if (audioMode === 'mic_only') throw new Error('Microphone access failed: ' + micError.message);
                 console.warn('Microphone unavailable; continuing with system audio only:', micError);

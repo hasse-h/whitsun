@@ -256,16 +256,18 @@ function setGroqApiKey(groqApiKey) {
 // ============ PREFERENCES ============
 
 function getPreferences() {
-    const saved = readJsonFile(getPreferencesPath(), {});
-    const preferences = { ...DEFAULT_PREFERENCES, ...saved };
-    const legacyWhisperModels = {
-        'Xenova/whisper-tiny': 'tiny.en',
-        'Xenova/whisper-base': 'base.en',
-        'Xenova/whisper-small': 'small.en',
-    };
-
-    preferences.whisperModel = legacyWhisperModels[preferences.whisperModel] || preferences.whisperModel;
-    return preferences;
+    const filePath = getPreferencesPath();
+    const saved = readJsonFile(filePath, null);
+    if (!saved || typeof saved !== 'object') return { ...DEFAULT_PREFERENCES };
+    const merged = { ...DEFAULT_PREFERENCES, ...saved };
+    // One-time upgrade for existing installs: older versions wrote audioMode: 'speaker_only' by default
+    // before micDeviceId existed. Upgrade those legacy installs once to 'both' so user-speech tailoring is active.
+    if (saved.audioMode === 'speaker_only' && !Object.prototype.hasOwnProperty.call(saved, 'micDeviceId') && !saved.audioModeMigratedToBoth) {
+        merged.audioMode = 'both';
+        merged.audioModeMigratedToBoth = true;
+        writeJsonFile(filePath, merged);
+    }
+    return merged;
 }
 
 function setPreferences(preferences) {

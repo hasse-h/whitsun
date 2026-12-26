@@ -655,3 +655,24 @@ test('native Live mode omits speechConfig when language is auto or profile is ge
     storage.updatePreference('vertexModel', 'gemini-3.8-live');
     storage.updatePreference('vertexMode', 'cascade');
 });
+
+
+test('native Live omits speechConfig for general_call even with en-US, and for auto even with discussant', async () => {
+    storage.updatePreference('vertexMode', 'live');
+    storage.updatePreference('vertexModel', 'gemini-3.8-native-audio');
+    assert.equal(
+        (await gemini.initializeVertexSession({ prepContext: '', profile: 'general_call', language: 'en-US', audioMode: 'speaker_only' })).success,
+        true
+    );
+    assert.equal(live.configs.at(-1).speechConfig, undefined, 'general_call omits speechConfig');
+    gemini.closeVertexSessions();
+
+    assert.equal(
+        (await gemini.initializeVertexSession({ prepContext: '', profile: 'discussant', language: 'auto', audioMode: 'speaker_only' })).success,
+        true
+    );
+    assert.equal(live.configs.at(-1).speechConfig, undefined, 'auto language omits speechConfig');
+    gemini.closeVertexSessions();
+    storage.updatePreference('vertexModel', 'gemini-3.8-live');
+    storage.updatePreference('vertexMode', 'cascade');
+});
