@@ -416,14 +416,16 @@ function listFolderCandidates(folderPath, { bypassCache = false } = {}) {
 
     const candidates = [];
     let visited = 0;
-    const walk = (dir, depth) => {
-        if (visited >= MAX_FOLDER_ENTRIES_VISITED) return;
+    const queue = [{ dir: rootReal, depth: 0 }];
+    while (queue.length && visited < MAX_FOLDER_ENTRIES_VISITED) {
+        const { dir, depth } = queue.shift();
         let entries;
         try {
             entries = fs.readdirSync(dir, { withFileTypes: true });
         } catch {
-            return;
+            continue;
         }
+        const subdirs = [];
         for (const entry of entries) {
             if (visited++ >= MAX_FOLDER_ENTRIES_VISITED) break;
             const name = entry.name;
@@ -446,7 +448,7 @@ function listFolderCandidates(folderPath, { bypassCache = false } = {}) {
                 continue;
             }
             if (stat.isDirectory()) {
-                if (depth < MAX_FOLDER_DEPTH && !SKIP_FOLDER_DIRS.has(name)) walk(real, depth + 1);
+                if (depth < MAX_FOLDER_DEPTH && !SKIP_FOLDER_DIRS.has(name)) subdirs.push({ dir: real, depth: depth + 1 });
                 continue;
             }
             if (!stat.isFile() || stat.size > MAX_FILE_BYTES) continue;
@@ -461,9 +463,8 @@ function listFolderCandidates(folderPath, { bypassCache = false } = {}) {
                 mtimeMs: stat.mtimeMs,
             });
         }
-    };
-
-    walk(rootReal, 0);
+        for (const sub of subdirs) queue.push(sub);
+    }
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || a.relPath.localeCompare(b.relPath));
     const sliced = candidates.slice(0, MAX_FOLDER_FILES);
     folderListCache = { folder: rootReal, ts: now, candidates: sliced };

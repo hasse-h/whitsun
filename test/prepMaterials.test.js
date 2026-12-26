@@ -475,7 +475,22 @@ test('M5/M6: subfolder named formula does not turn brief into formula_sheet, and
         const ctx = prep.getPrepContextForPrompt();
         assert.match(ctx, /<prep_material name="formula1-client\/brief\.md">/);
         assert.doesNotMatch(ctx, /<formula_sheet name="formula1-client\/brief\.md">/);
-        assert.doesNotMatch(ctx, /<my_facts>[sS]*rocket engine/);
+        assert.doesNotMatch(ctx, /<my_facts>[\s\S]*rocket engine/);
+    } finally {
+        await prep.clearSourceFolder();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+
+test('breadth-first folder scan loads top-level brief even when an earlier subfolder contains many files', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-bfs-'));
+    try {
+        fs.mkdirSync(path.join(dir, 'aaa-archive'), { recursive: true });
+        for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(dir, 'aaa-archive', `note-${i}.png`), 'x');
+        fs.writeFileSync(path.join(dir, 'zz-brief.md'), 'Top-level brief content.');
+        const state = await prep.setSourceFolder(dir, 'BFS Test');
+        assert.ok(state.sourceFolderFiles.some(f => f.name === 'zz-brief.md'), 'top-level brief is always discovered');
     } finally {
         await prep.clearSourceFolder();
         fs.rmSync(dir, { recursive: true, force: true });

@@ -436,3 +436,19 @@ test('L2: a throwing replaceStream stops the newly acquired microphone stream so
     assert.equal(streams[1].stopped, 1, 'leaked stream was stopped on replaceStream failure');
     r.daddy.stopCapture();
 });
+
+
+test('L1: stopCapture while setupActiveMic is awaiting enumerateDevices returns cancelled', async () => {
+    const r = loadRenderer({ platform: 'darwin', prefs: { audioMode: 'mic_only', micDeviceId: 'default' } });
+    const enumDef = deferred();
+    r.sandbox.navigator.mediaDevices.enumerateDevices = () => enumDef.promise;
+    r.media.getUserMedia = async () => fakeStream({ video: false });
+    const p = r.daddy.startCapture();
+    await tick();
+    await tick();
+    r.daddy.stopCapture();
+    enumDef.resolve([]);
+    const res = plain(await p);
+    assert.equal(res.success, false);
+    assert.equal(res.cancelled, true);
+});

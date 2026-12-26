@@ -236,7 +236,13 @@ async function swapActiveMic(targetDeviceId, reason = 'switch', { retryOnFail = 
     const mic = activeMic;
     if (!mic || mic.generation !== captureGeneration) return { success: false, error: 'No active microphone capture' };
     const desiredId = targetDeviceId || 'default';
-    if (reason === 'user') mic.deviceId = desiredId; // H2: record user intent before any await
+    if (reason === 'user') {
+        mic.deviceId = desiredId; // H2: record user intent before any await
+        if (mic.retryTimer) {
+            clearTimeout(mic.retryTimer);
+            mic.retryTimer = null;
+        }
+    }
     if (mic.switching) {
         // Never let an automatic devicechange overwrite a queued explicit user choice
         if (reason === 'user' || mic.pendingSwap?.reason !== 'user') {
@@ -269,6 +275,10 @@ async function swapActiveMic(targetDeviceId, reason = 'switch', { retryOnFail = 
             stopTracks(nextStream);
             throw replaceErr;
         }
+        if (mic.retryTimer) {
+            clearTimeout(mic.retryTimer);
+            mic.retryTimer = null;
+        }
         mic.deviceId = effectiveId;
         attachMicTrackListener(mic, nextStream);
         const defaultDesc = await getDefaultMicDescriptor();
@@ -281,10 +291,11 @@ async function swapActiveMic(targetDeviceId, reason = 'switch', { retryOnFail = 
     } catch (err) {
         console.warn(`Live microphone switch (${reason}) failed:`, err);
         if (reason === 'ended' && retryOnFail && activeMic === mic && mic.generation === captureGeneration) {
+            if (mic.retryTimer) clearTimeout(mic.retryTimer);
             mic.retryTimer = setTimeout(() => {
                 mic.retryTimer = null;
-                if (activeMic === mic && mic.generation === captureGeneration) {
-                    swapActiveMic('default', 'ended', { retryOnFail: false }).catch(() => {});
+                if (activeMic === mic && mic.generation === captureGeneration && mic.track?.readyState === 'ended') {
+                    swapActiveMic(mic.deviceId || 'default', 'ended', { retryOnFail: false }).catch(() => {});
                 }
             }, 1000);
         } else if (reason === 'ended' && activeMic === mic && mic.generation === captureGeneration) {

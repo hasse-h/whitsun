@@ -234,3 +234,13 @@ test('H3/M7: greeting plus short question is not dropped as small talk, and fals
         assert.equal(isQuestion(stmt), false, `must not misclassify statement as question: ${stmt}`);
     }
 });
+
+
+test('greeting plus small talk stays small talk, dime cuánto is a question, and Janko is not a question', () => {
+    const { isSmallTalkTurn } = require('../src/utils/discussionMemory');
+    for (const st of ['Hola qué tal?', 'Hei mitä kuuluu?', 'Bonjour ça va?', 'Hallo wie geht es dir?', 'Hej Anna?']) {
+        assert.equal(isSmallTalkTurn(st), true, `expected small talk: ${st}`);
+    }
+    assert.equal(isQuestion('Dime cuánto cuesta'), true);
+    assert.equal(isQuestion('Janko will send it.'), false);
+});

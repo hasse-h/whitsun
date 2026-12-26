@@ -21,7 +21,7 @@ const STARTERS = [
     'fortæl|fortell|forklar|beskriv',
     // Finnish: question words, and verbs with the question ending -ko/-kö ("voitteko", "pystyykö")
     'mitä|mikä|mitkä|mihin|missä|mistä|miksi|miten|milloin|minkä|minne|millainen|millaisia|millä|kuka|ketkä|kuinka|paljonko|montako|kumpi|kumman',
-    '\\p{L}+(?:tte|t|n|mme|vat|ivat|isi|aa|ee|ii|uu|oi|ui)ko(?:han|s)?|\\p{L}{2,}kö(?:hän|s)?|(?:voi|oli|sai|tuli)ko(?:han)?',
+    '\\p{L}+(?:tte|t|mme|vat|ivat|isi|aa|ee|ii|uu|oi|ui)ko(?:han|s)?|\\p{L}{2,}kö(?:hän|s)?|(?:voi|oli|sai|tuli|olen|voisi|saan|tiedän|haluan|tarvitsen|pystyn)ko(?:han)?',
     'kerro|kertokaa|selitä|selittäkää|kuvaile|kuvailkaa|haluaisin (?:kuulla|tietää|ymmärtää)',
     // German
     'wer|wie(?! (?:gesagt|besprochen|vereinbart|erwähnt|angekündigt|immer|üblich))|wo|wann|warum|wieso|weshalb|wohin|woher|womit|wofür|wozu|worum|wodurch|welche[rsnm]?|inwiefern|inwieweit',
@@ -42,7 +42,7 @@ const STARTERS = [
     // Spanish: the accents tell "qué" (what) from "que" (that)
     '(?:a |de |con |por |para |en )?(?:qué|quién|quiénes|cuál|cuáles)|cuándo|dónde|cómo|cuánto|cuánta|cuántos|cuántas',
     '(?:me |nos )?(?:puede|puedes|podría|podrías|pueden|podrían|tiene|tienen|tienes) (?:usted|ustedes|tú|explicar\\p{L}*|contar\\p{L}*|decir\\p{L}*|describir\\p{L}*|hablar\\p{L}*|dar\\p{L}*|mostrar\\p{L}*)',
-    'explíca(?:me|nos)|explíque(?:me|nos)|cuénta(?:me|nos)|cuénte(?:me|nos)|hábla(?:me|nos)|háble(?:me|nos)|dígame|díganos|dime (?:por favor|si|qué|cómo|cuándo|cuál|más|sobre|algo)|describa|me gustaría (?:saber|entender|escuchar|conocer)',
+    'explíca(?:me|nos)|explíque(?:me|nos)|cuénta(?:me|nos)|cuénte(?:me|nos)|hábla(?:me|nos)|háble(?:me|nos)|dígame|díganos|dime (?:por favor|si|qué|cómo|cuándo|cuál|cuánto|cuánta|cuántos|cuántas|dónde|quién|quiénes|más|sobre|algo)|describa|me gustaría (?:saber|entender|escuchar|conocer)',
 ];
 const ASK = anyOf(STARTERS);
 
@@ -115,12 +115,15 @@ const GREETING_LEAD =
     /^[\s"'«„“”¿¡(-]*(?:hej|hejsan|hallå|god (?:morgon|kväll|dag|morgen|aften)|hei|moi|terve|hyvää (?:huomenta|päivää|iltaa)|hallo|guten (?:tag|morgen|abend)|grüß gott|cześć|dzień dobry|dobry wieczór|bonjour|bonsoir|salut|hola|buen(?:os|as) (?:días|tardes|noches))[\s,!:]+(.+)$/iu;
 
 // H3: a greeting followed by a question ("Hej vad kostar?", "Hei paljonko maksaa?", "Hola cuánto cuesta?") is never small talk.
+const NAME_ONLY_TAIL = /^\p{Lu}\p{L}+[\s.!?]*$/u;
+
 const isSmallTalkInOtherLanguage = clause => {
     const norm = String(clause || '').normalize('NFC').trim();
     if (!norm) return false;
     const gm = norm.match(GREETING_LEAD);
     if (gm) {
         const tail = gm[1].trim();
+        if (SOCIAL.test(tail) || NAME_ONLY_TAIL.test(tail)) return true;
         if (tail.includes('?') || asksInOtherLanguage(tail)) return false;
     }
     return SOCIAL.test(norm);
