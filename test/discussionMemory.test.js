@@ -243,6 +243,8 @@ test('greeting plus small talk stays small talk, dime cuánto is a question, and
     }
     assert.equal(isQuestion('Dime cuánto cuesta'), true);
     assert.equal(isQuestion('Janko will send it.'), false);
+    assert.equal(isQuestion('Shevchenko agreed.'), false);
+    assert.equal(isSmallTalkTurn('Hei Branko'), true);
     for (const fi of ['Onko teillä aikaa', 'Voinko kysyä jotain', 'Onkohan tämä valmis', 'Hei, onko teillä kokemusta Azuresta']) {
         assert.equal(isQuestion(fi), true, `expected Finnish question without ?: ${fi}`);
     }
