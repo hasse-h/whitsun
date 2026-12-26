@@ -148,7 +148,18 @@ test('removeFile, setNotes, clearAll, getState', async () => {
     assert.deepEqual(prep.getState(), withNotes);
 
     const cleared = await prep.clearAll();
-    assert.deepEqual(cleared, { files: [], notes: '', autoPrep: [], sourceFolder: null, sourceFolderFiles: [], sourceProfiles: [], totalChars: 0 });
+    assert.deepEqual(cleared, {
+        files: [],
+        notes: '',
+        autoPrep: [],
+        autoPrepEnabled: true,
+        sourceFolder: null,
+        sourceFolderFiles: [],
+        sourceFolders: [],
+        sourceProfiles: [],
+        presets: [],
+        totalChars: 0,
+    });
     assert.deepEqual(prep.getState(), cleared);
 });
 
@@ -190,18 +201,27 @@ test('IPC handlers validate input and wrap results', async () => {
         'my-facts:restore-dismissed',
         'my-facts:set-text',
         'prep:add-files',
+        'prep:add-source-folder',
+        'prep:apply-preset',
         'prep:clear-all',
         'prep:clear-source-folder',
         'prep:delete-auto-prep',
+        'prep:delete-preset',
         'prep:get-state',
         'prep:list-auto-prep',
         'prep:pick-files',
         'prep:pick-source-folder',
         'prep:remove-file',
+        'prep:remove-source-folder',
         'prep:remove-source-profile',
+        'prep:save-preset',
         'prep:set-notes',
         'prep:set-source-folder',
         'prep:toggle-auto-prep',
+        'prep:toggle-auto-prep-folder',
+        'prep:toggle-file',
+        'prep:toggle-folder-file',
+        'prep:toggle-source-folder',
     ]);
 
     const picked = await handlers['prep:pick-files']({});
@@ -431,26 +451,25 @@ test('source folder: loads supported files, skips hidden/node_modules, saves pro
         assert.ok(stateA.sourceFolderFiles.some(f => f.name === 'client-brief.md'));
         assert.ok(stateA.sourceFolderFiles.some(f => f.name === 'sub/pricing.txt'));
         assert.ok(!stateA.sourceFolderFiles.some(f => f.name.includes('hidden') || f.name.includes('node_modules')));
-        assert.equal(stateA.sourceProfiles[0].name, 'Client Alpha');
+        assert.equal(stateA.sourceFolders[0].name, 'Client Alpha');
 
         const ctxA = prep.getPrepContextForPrompt();
         assert.match(ctxA, /Delivery window is 6 weeks/);
         assert.match(ctxA, /Standard tier: 290 EUR\/month/);
 
         const stateB = await prep.setSourceFolder(dirB, 'Synderesis');
-        assert.equal(stateB.sourceFolder, path.resolve(dirB));
-        assert.equal(stateB.sourceProfiles.length, 2);
-        assert.equal(stateB.sourceProfiles[0].name, 'Synderesis');
+        assert.ok(stateB.sourceFolders.some(f => f.path === path.resolve(dirB) && f.enabled));
+        assert.equal(stateB.sourceFolders.length, 2);
+        assert.equal(stateB.sourceFolders[1].name, 'Synderesis');
         assert.match(prep.getPrepContextForPrompt(), /Catholic, Lutheran, Orthodox/);
-        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Delivery window is 6 weeks/);
 
         const cleared = await prep.clearSourceFolder();
         assert.equal(cleared.sourceFolder, null);
         assert.equal(cleared.sourceFolderFiles.length, 0);
-        assert.equal(cleared.sourceProfiles.length, 2, 'saved profiles remain available after clearing active folder');
+        assert.equal(cleared.sourceFolders.length, 2, 'saved folders remain available after clearing active folder');
 
-        const afterRemove = await prep.removeSourceProfile(stateB.sourceProfiles[0].id);
-        assert.equal(afterRemove.sourceProfiles.length, 1);
+        const afterRemove = await prep.removeSourceFolder(cleared.sourceFolders[0].id);
+        assert.equal(afterRemove.sourceFolders.length, 1);
     } finally {
         await prep.clearSourceFolder();
         fs.rmSync(dirA, { recursive: true, force: true });
@@ -540,9 +559,134 @@ test('cached source files update relative name when switching between nested fol
         const subState = await prep.setSourceFolder(subDir, 'Sub');
         assert.equal(subState.sourceFolderFiles[0].name, 'brief.md');
         const parentState = await prep.setSourceFolder(docsDir, 'Parent');
-        assert.equal(parentState.sourceFolderFiles[0].name, path.join('a', 'brief.md'));
+        const parentFolder = parentState.sourceFolders.find(f => f.path === path.resolve(docsDir));
+        assert.equal(parentFolder.files[0].name, path.join('a', 'brief.md'));
     } finally {
         await prep.clearSourceFolder();
         fs.rmSync(docsDir, { recursive: true, force: true });
+    }
+});
+
+test('unified sources: multiple folders, toggles, and removing folder without deleting disk files', async () => {
+    const dir1 = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-uni-1-'));
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-uni-2-'));
+    try {
+        const f1 = path.join(dir1, 'alpha.md');
+        const f2 = path.join(dir1, 'beta.txt');
+        const f3 = path.join(dir2, 'gamma.md');
+        fs.writeFileSync(f1, 'Alpha content.');
+        fs.writeFileSync(f2, 'Beta content.');
+        fs.writeFileSync(f3, 'Gamma content.');
+
+        for (const f of prep.getState().sourceFolders) await prep.removeSourceFolder(f.id);
+        await prep.addSourceFolder(dir1, 'Folder One');
+        const s2 = await prep.addSourceFolder(dir2, 'Folder Two');
+        assert.equal(s2.sourceFolders.length, 2);
+        assert.match(prep.getPrepContextForPrompt(), /Alpha content\./);
+        assert.match(prep.getPrepContextForPrompt(), /Gamma content\./);
+
+        // Toggle individual file inside folder off
+        const folder1Id = s2.sourceFolders[0].id;
+        await prep.toggleFolderFile(folder1Id, 'alpha.md', false);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Alpha content\./);
+        assert.match(prep.getPrepContextForPrompt(), /Beta content\./);
+
+        // Toggle whole folder off
+        await prep.toggleSourceFolder(folder1Id, false);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Beta content\./);
+        assert.match(prep.getPrepContextForPrompt(), /Gamma content\./);
+
+        // Toggle attached file off
+        const added = await prep.addFiles([fx('notes.txt')]);
+        const fileId = added.files[0].id;
+        await prep.toggleFile(fileId, false);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Meeting notes/);
+
+        // Toggle auto-prep folder off
+        const autoDir = path.join(process.env.DISCUSSANT_PREP_DIR, 'auto-prep');
+        fs.mkdirSync(autoDir, { recursive: true });
+        fs.writeFileSync(path.join(autoDir, 'today.md'), 'Auto prep today');
+        assert.match(prep.getPrepContextForPrompt(), /Auto prep today/);
+        await prep.toggleAutoPrepFolder(false);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Auto prep today/);
+
+        // Removing folder from Sources never deletes files on disk
+        await prep.removeSourceFolder(folder1Id);
+        assert.ok(fs.existsSync(f1), 'file on disk must remain after removing folder from Sources');
+        assert.ok(fs.existsSync(f2), 'file on disk must remain after removing folder from Sources');
+    } finally {
+        fs.rmSync(dir1, { recursive: true, force: true });
+        fs.rmSync(dir2, { recursive: true, force: true });
+    }
+});
+
+test('backward compatibility: migrates legacy sourceFolder and sourceProfiles into sourceFolders', async () => {
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-mig-a-'));
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-mig-b-'));
+    try {
+        fs.writeFileSync(path.join(dirA, 'a.md'), 'Legacy A');
+        fs.writeFileSync(path.join(dirB, 'b.md'), 'Legacy B');
+        fs.writeFileSync(
+            path.join(process.env.DISCUSSANT_PREP_DIR, 'prep-materials.json'),
+            JSON.stringify({
+                files: [],
+                notes: 'Legacy note',
+                autoPrepOverrides: { 'old.md': { enabled: false, mtimeMs: 123 } },
+                sourceFolder: dirA,
+                sourceProfiles: [
+                    { id: 'p1', name: 'Profile A', folderPath: dirA, lastUsedAt: '2026-01-01T00:00:00.000Z' },
+                    { id: 'p2', name: 'Profile B', folderPath: dirB, lastUsedAt: '2026-01-01T00:00:00.000Z' },
+                ],
+            })
+        );
+        const state = prep.getState();
+        assert.equal(state.notes, 'Legacy note');
+        assert.equal(state.sourceFolders.length, 2);
+        assert.equal(state.sourceFolders[0].name, 'Profile A');
+        assert.equal(state.sourceFolders[0].enabled, true);
+        assert.equal(state.sourceFolders[1].name, 'Profile B');
+        assert.equal(state.sourceFolders[1].enabled, false);
+        assert.match(prep.getPrepContextForPrompt(), /Legacy A/);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Legacy B/);
+    } finally {
+        fs.rmSync(dirA, { recursive: true, force: true });
+        fs.rmSync(dirB, { recursive: true, force: true });
+    }
+});
+
+test('presets: save, apply (switching sources and mode), and delete', async () => {
+    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-pre-a-'));
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-pre-b-'));
+    try {
+        fs.writeFileSync(path.join(dirA, 'interview.md'), 'Leonidas interview prep');
+        fs.writeFileSync(path.join(dirB, 'qutwo.md'), 'QuTwo call prep');
+
+        for (const f of prep.getState().sourceFolders) await prep.removeSourceFolder(f.id);
+        const s1 = await prep.addSourceFolder(dirA, 'Leonidas');
+        const folderAId = s1.sourceFolders.find(f => f.path === path.resolve(dirA)).id;
+        const p1 = await prep.savePreset('Leonidas Interview', 'discussant');
+        assert.equal(p1.presets.length, 1);
+
+        // Switch to Folder B and general_call
+        await prep.toggleSourceFolder(folderAId, false);
+        await prep.addSourceFolder(dirB, 'QuTwo');
+        const p2 = await prep.savePreset('QuTwo', 'general_call');
+        assert.equal(p2.presets.length, 2);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /Leonidas interview prep/);
+        assert.match(prep.getPrepContextForPrompt(), /QuTwo call prep/);
+
+        // Apply Leonidas Interview preset -> restores Folder A, disables Folder B, returns mode 'discussant'
+        const applied = await prep.applyPreset(p1.appliedPreset.id);
+        assert.equal(applied.mode, 'discussant');
+        assert.match(prep.getPrepContextForPrompt(), /Leonidas interview prep/);
+        assert.doesNotMatch(prep.getPrepContextForPrompt(), /QuTwo call prep/);
+
+        // Delete preset
+        const afterDelete = await prep.deletePreset(p1.appliedPreset.id);
+        assert.equal(afterDelete.presets.length, 1);
+        assert.equal(afterDelete.presets[0].name, 'QuTwo');
+    } finally {
+        fs.rmSync(dirA, { recursive: true, force: true });
+        fs.rmSync(dirB, { recursive: true, force: true });
     }
 });

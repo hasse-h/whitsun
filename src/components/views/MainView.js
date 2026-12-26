@@ -7,196 +7,199 @@ export class MainView extends LitElement {
     static styles = [
         unifiedPageStyles,
         css`
-
-        .page-title {
-            font-size: var(--font-size-xl);
-            font-weight: var(--font-weight-semibold);
-            color: var(--text-primary);
-            margin-bottom: var(--space-xs);
-        }
-
-        .page-title .mode-suffix {
-            opacity: 0.5;
-        }
-
-        .page-subtitle {
-            font-size: var(--font-size-sm);
-            color: var(--text-muted);
-            margin-bottom: var(--space-md);
-        }
-
-        .config-section {
-            border: 1px solid var(--border);
-            border-radius: var(--radius-md);
-            background: var(--bg-surface);
-            overflow: hidden;
-        }
-
-        .vertex-summary {
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            padding: var(--space-sm) var(--space-md);
-        }
-
-        .vertex-summary-row {
-            display: flex;
-            justify-content: space-between;
-            gap: var(--space-md);
-            font-size: var(--font-size-sm);
-        }
-
-        .vertex-key {
-            color: var(--text-muted);
-        }
-
-        .vertex-val {
-            color: var(--text-primary);
-            font-family: var(--font-mono);
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-        }
-
-        .prep-section:empty {
-            display: none;
-        }
-
-        .form-hint {
-            font-size: var(--font-size-xs);
-            color: var(--text-muted);
-        }
-
-        .form-hint a,
-        .form-hint span.link {
-            color: var(--accent);
-            text-decoration: none;
-            cursor: pointer;
-        }
-
-        .form-hint span.link:hover {
-            text-decoration: underline;
-        }
-
-        /* ── Start button ── */
-
-        .start-button {
-            position: relative;
-            overflow: hidden;
-            background: var(--start-button-background, var(--accent));
-            color: var(--start-button-color, var(--bg-app));
-            border: none;
-            padding: 10px var(--space-lg);
-            border-radius: var(--radius-sm);
-            font-size: var(--font-size-base);
-            font-weight: var(--font-weight-semibold);
-            cursor: pointer;
-            width: auto;
-            align-self: flex-start;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            gap: var(--space-sm);
-        }
-
-        .start-button .btn-label {
-            position: relative;
-            z-index: 2;
-            display: flex;
-            align-items: center;
-            gap: var(--space-sm);
-        }
-
-        .start-button {
-            transition: opacity 0.12s ease, transform 0.08s ease;
-        }
-
-        .start-button:hover:not(:disabled) {
-            opacity: 0.9;
-        }
-
-        .start-button:active:not(:disabled) {
-            transform: scale(0.985);
-            opacity: 0.85;
-        }
-
-        .start-button:disabled,
-        .start-button.disabled {
-            opacity: 0.78;
-            cursor: wait;
-        }
-
-        .start-spinner {
-            width: 14px;
-            height: 14px;
-            border: 2px solid currentColor;
-            border-right-color: transparent;
-            border-radius: 50%;
-            display: inline-block;
-            animation: start-spin 0.7s linear 1000;
-            flex-shrink: 0;
-        }
-
-        @keyframes start-spin {
-            to {
-                transform: rotate(360deg);
+            .page-title {
+                font-size: var(--font-size-xl);
+                font-weight: var(--font-weight-semibold);
+                color: var(--text-primary);
+                margin-bottom: var(--space-xs);
             }
-        }
 
-        .mode-switcher {
-            display: flex;
-            gap: 8px;
-            margin-bottom: 12px;
-        }
+            .page-title .mode-suffix {
+                opacity: 0.5;
+            }
 
-        .mode-btn {
-            flex: 1;
-            padding: 8px 12px;
-            border-radius: 6px;
-            border: 1px solid var(--border);
-            background: var(--bg-surface);
-            color: var(--text-secondary);
-            font-size: 12px;
-            font-weight: 500;
-            cursor: pointer;
-            text-align: left;
-            transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
-        }
+            .page-subtitle {
+                font-size: var(--font-size-sm);
+                color: var(--text-muted);
+                margin-bottom: var(--space-md);
+            }
 
-        .mode-btn:hover {
-            background: var(--bg-hover);
-            color: var(--text-primary);
-        }
+            .config-section {
+                border: 1px solid var(--border);
+                border-radius: var(--radius-md);
+                background: var(--bg-surface);
+                overflow: hidden;
+            }
 
-        .mode-btn.active {
-            border-color: var(--border-strong);
-            background: var(--bg-elevated);
-            color: var(--text-primary);
-        }
+            .vertex-summary {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+                padding: var(--space-sm) var(--space-md);
+            }
 
-        .mode-btn-sub {
-            display: block;
-            font-size: 11px;
-            font-weight: 400;
-            color: var(--text-muted);
-            margin-top: 2px;
-        }
+            .vertex-summary-row {
+                display: flex;
+                justify-content: space-between;
+                gap: var(--space-md);
+                font-size: var(--font-size-sm);
+            }
 
-        .start-error {
-            margin-top: 8px;
-            color: var(--error-color);
-            font-size: 12px;
-        }
+            .vertex-key {
+                color: var(--text-muted);
+            }
 
+            .vertex-val {
+                color: var(--text-primary);
+                font-family: var(--font-mono);
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
 
-        .shortcut-hint {
-            display: inline-flex;
-            align-items: center;
-            gap: 2px;
-            opacity: 0.5;
-            font-family: var(--font-mono);
-        }
-    `,
+            .prep-section:empty {
+                display: none;
+            }
+
+            .form-hint {
+                font-size: var(--font-size-xs);
+                color: var(--text-muted);
+            }
+
+            .form-hint a,
+            .form-hint span.link {
+                color: var(--accent);
+                text-decoration: none;
+                cursor: pointer;
+            }
+
+            .form-hint span.link:hover {
+                text-decoration: underline;
+            }
+
+            /* ── Start button ── */
+
+            .start-button {
+                position: relative;
+                overflow: hidden;
+                background: var(--start-button-background, var(--accent));
+                color: var(--start-button-color, var(--bg-app));
+                border: none;
+                padding: 10px var(--space-lg);
+                border-radius: var(--radius-sm);
+                font-size: var(--font-size-base);
+                font-weight: var(--font-weight-semibold);
+                cursor: pointer;
+                width: auto;
+                align-self: flex-start;
+                display: inline-flex;
+                align-items: center;
+                justify-content: center;
+                gap: var(--space-sm);
+            }
+
+            .start-button .btn-label {
+                position: relative;
+                z-index: 2;
+                display: flex;
+                align-items: center;
+                gap: var(--space-sm);
+            }
+
+            .start-button {
+                transition:
+                    opacity 0.12s ease,
+                    transform 0.08s ease;
+            }
+
+            .start-button:hover:not(:disabled) {
+                opacity: 0.9;
+            }
+
+            .start-button:active:not(:disabled) {
+                transform: scale(0.985);
+                opacity: 0.85;
+            }
+
+            .start-button:disabled,
+            .start-button.disabled {
+                opacity: 0.78;
+                cursor: wait;
+            }
+
+            .start-spinner {
+                width: 14px;
+                height: 14px;
+                border: 2px solid currentColor;
+                border-right-color: transparent;
+                border-radius: 50%;
+                display: inline-block;
+                animation: start-spin 0.7s linear 1000;
+                flex-shrink: 0;
+            }
+
+            @keyframes start-spin {
+                to {
+                    transform: rotate(360deg);
+                }
+            }
+
+            .mode-switcher {
+                display: flex;
+                gap: 8px;
+                margin-bottom: 12px;
+            }
+
+            .mode-btn {
+                flex: 1;
+                padding: 8px 12px;
+                border-radius: 6px;
+                border: 1px solid var(--border);
+                background: var(--bg-surface);
+                color: var(--text-secondary);
+                font-size: 12px;
+                font-weight: 500;
+                cursor: pointer;
+                text-align: left;
+                transition:
+                    border-color 0.15s ease,
+                    background 0.15s ease,
+                    color 0.15s ease;
+            }
+
+            .mode-btn:hover {
+                background: var(--bg-hover);
+                color: var(--text-primary);
+            }
+
+            .mode-btn.active {
+                border-color: var(--border-strong);
+                background: var(--bg-elevated);
+                color: var(--text-primary);
+            }
+
+            .mode-btn-sub {
+                display: block;
+                font-size: 11px;
+                font-weight: 400;
+                color: var(--text-muted);
+                margin-top: 2px;
+            }
+
+            .start-error {
+                margin-top: 8px;
+                color: var(--error-color);
+                font-size: 12px;
+            }
+
+            .shortcut-hint {
+                display: inline-flex;
+                align-items: center;
+                gap: 2px;
+                opacity: 0.5;
+                font-family: var(--font-mono);
+            }
+        `,
     ];
 
     static properties = {
@@ -314,9 +317,11 @@ export class MainView extends LitElement {
                 @click=${() => this._handleStart()}
             >
                 <span class="btn-label">
-                    ${this.isInitializing
-                        ? html`<span class="start-spinner" aria-hidden="true"></span>Starting…`
-                        : html`Start Listening <span class="shortcut-hint">${isMac ? cmdIcon : ctrlIcon}${enterIcon}</span>`}
+                    ${
+                        this.isInitializing
+                            ? html`<span class="start-spinner" aria-hidden="true"></span>Starting…`
+                            : html`Start Listening <span class="shortcut-hint">${isMac ? cmdIcon : ctrlIcon}${enterIcon}</span>`
+                    }
                 </span>
             </button>
         `;
@@ -350,8 +355,8 @@ export class MainView extends LitElement {
     _renderVertexMode() {
         const v = this._vertex;
         return html`
-            ${this._renderModeSwitcher()}
-            ${this._renderStartButton()} ${this.startError ? html`<div class="start-error" role="alert">${this.startError}</div>` : ''}
+            ${this._renderModeSwitcher()} ${this._renderStartButton()}
+            ${this.startError ? html`<div class="start-error" role="alert">${this.startError}</div>` : ''}
 
             <div class="config-section vertex-summary">
                 <div class="vertex-summary-row">
@@ -362,7 +367,10 @@ export class MainView extends LitElement {
             </div>
 
             <section class="prep-section">
-                <prep-materials-panel></prep-materials-panel>
+                <prep-materials-panel
+                    .selectedProfile=${this.selectedProfile}
+                    @mode-change=${e => this.onProfileChange?.(e.detail.mode)}
+                ></prep-materials-panel>
             </section>
 
             <my-facts-panel></my-facts-panel>

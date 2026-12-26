@@ -23,10 +23,11 @@ const MAX_FOLDER_DEPTH = 2;
 const MAX_FOLDER_ENTRIES_VISITED = 2000;
 const FOLDER_LIST_CACHE_TTL_MS = 5000;
 const MAX_SOURCE_PROFILES = 12;
+const MAX_PRESETS = 20;
 const SYNC_TEXT_EXTS = new Set(['txt', 'md', 'markdown', 'html', 'htm', 'csv', 'json']);
 const SKIP_FOLDER_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'coverage', 'target', '__pycache__']);
 const sourceFolderCache = new Map(); // key: absPath -> { mtimeMs, sizeBytes, entry }
-let folderListCache = { folder: null, ts: 0, candidates: [] };
+const folderListCache = new Map(); // key: folderPath -> { ts, candidates }
 
 function getPrepDir() {
     if (process.env.DISCUSSANT_PREP_DIR) return process.env.DISCUSSANT_PREP_DIR;
@@ -42,6 +43,63 @@ function getAutoPrepDir() {
 
 function getStatePath() {
     return path.join(getPrepDir(), 'prep-materials.json');
+}
+
+function normalizeSourceFolders(data, legacySourceFolder, sourceProfiles) {
+    if (Array.isArray(data.sourceFolders)) {
+        const seen = new Set();
+        const result = [];
+        for (const f of data.sourceFolders) {
+            if (!f || typeof f.path !== 'string' || !f.path.trim()) continue;
+            const absPath = path.resolve(f.path);
+            if (seen.has(absPath)) continue;
+            seen.add(absPath);
+            result.push({
+                id: typeof f.id === 'string' && f.id ? f.id : crypto.randomUUID(),
+                path: absPath,
+                name: typeof f.name === 'string' && f.name.trim() ? f.name.trim() : path.basename(absPath),
+                enabled: f.enabled !== false,
+                disabledFiles: Array.isArray(f.disabledFiles) ? f.disabledFiles.filter(x => typeof x === 'string') : [],
+            });
+        }
+        return result;
+    }
+    const result = [];
+    const seen = new Set();
+    for (const p of sourceProfiles) {
+        if (seen.has(p.folderPath)) continue;
+        seen.add(p.folderPath);
+        result.push({
+            id: p.id,
+            path: p.folderPath,
+            name: p.name,
+            enabled: Boolean(legacySourceFolder && p.folderPath === legacySourceFolder),
+            disabledFiles: [],
+        });
+    }
+    if (legacySourceFolder && !seen.has(legacySourceFolder)) {
+        result.unshift({
+            id: crypto.randomUUID(),
+            path: legacySourceFolder,
+            name: path.basename(legacySourceFolder),
+            enabled: true,
+            disabledFiles: [],
+        });
+    }
+    return result;
+}
+
+function normalizePresets(data) {
+    if (!Array.isArray(data.presets)) return [];
+    return data.presets
+        .filter(p => p && typeof p.name === 'string' && p.name.trim())
+        .map(p => ({
+            id: typeof p.id === 'string' && p.id ? p.id : crypto.randomUUID(),
+            name: p.name.trim().slice(0, 80),
+            mode: p.mode === 'general_call' ? 'general_call' : 'discussant',
+            activeSources: p.activeSources && typeof p.activeSources === 'object' ? p.activeSources : {},
+        }))
+        .slice(0, MAX_PRESETS);
 }
 
 function readStore() {
@@ -62,16 +120,31 @@ function readStore() {
                   }))
                   .slice(0, MAX_SOURCE_PROFILES)
             : [];
+        const legacySourceFolder = typeof data.sourceFolder === 'string' && data.sourceFolder.trim() ? path.resolve(data.sourceFolder) : null;
+        const sourceFolders = normalizeSourceFolders(data, legacySourceFolder, sourceProfiles);
+        const files = Array.isArray(data.files) ? data.files.map(f => ({ ...f, enabled: f.enabled !== false })) : [];
         return {
-            files: Array.isArray(data.files) ? data.files : [],
+            files,
             notes: typeof data.notes === 'string' ? data.notes : '',
             autoPrepOverrides,
-            sourceFolder: typeof data.sourceFolder === 'string' && data.sourceFolder.trim() ? path.resolve(data.sourceFolder) : null,
+            autoPrepEnabled: data.autoPrepEnabled !== false,
+            sourceFolder: legacySourceFolder,
             sourceProfiles,
+            sourceFolders,
+            presets: normalizePresets(data),
         };
     } catch (err) {
         if (err.code !== 'ENOENT') console.error('prepMaterials: could not read store, starting empty:', err.message);
-        return { files: [], notes: '', autoPrepOverrides: {}, sourceFolder: null, sourceProfiles: [] };
+        return {
+            files: [],
+            notes: '',
+            autoPrepOverrides: {},
+            autoPrepEnabled: true,
+            sourceFolder: null,
+            sourceProfiles: [],
+            sourceFolders: [],
+            presets: [],
+        };
     }
 }
 
@@ -402,8 +475,9 @@ function listFolderCandidates(folderPath, { bypassCache = false } = {}) {
     if (!folderPath || isInsideAppDataDir(folderPath)) return [];
     const rootReal = realpathOrResolve(folderPath);
     const now = Date.now();
-    if (!bypassCache && folderListCache.folder === rootReal && now - folderListCache.ts < FOLDER_LIST_CACHE_TTL_MS) {
-        return folderListCache.candidates;
+    const cached = folderListCache.get(rootReal);
+    if (!bypassCache && cached && now - cached.ts < FOLDER_LIST_CACHE_TTL_MS) {
+        return cached.candidates;
     }
     let rootStat;
     try {
@@ -466,7 +540,7 @@ function listFolderCandidates(folderPath, { bypassCache = false } = {}) {
     }
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || a.relPath.localeCompare(b.relPath));
     const sliced = candidates.slice(0, MAX_FOLDER_FILES);
-    folderListCache = { folder: rootReal, ts: now, candidates: sliced };
+    folderListCache.set(rootReal, { ts: now, candidates: sliced });
     return sliced;
 }
 
@@ -496,19 +570,21 @@ function entryWithCandidateNames(entry, c) {
     return { ...entry, name: c.relPath, baseName: c.name };
 }
 
-function readSourceFolderEntries(store = readStore()) {
-    if (!store.sourceFolder) return [];
-    const candidates = listFolderCandidates(store.sourceFolder);
+function readFolderEntries(folderPath, disabledFiles = []) {
+    if (!folderPath) return [];
+    const disabledSet = new Set(Array.isArray(disabledFiles) ? disabledFiles : []);
+    const candidates = listFolderCandidates(folderPath);
     const items = [];
     for (const c of candidates) {
+        const fileEnabled = !disabledSet.has(c.relPath);
         const cached = sourceFolderCache.get(c.absPath);
         const fresh = cached && cached.mtimeMs === c.mtimeMs && cached.sizeBytes === c.sizeBytes;
         if (fresh) {
-            if (cached.entry) items.push(entryWithCandidateNames(cached.entry, c));
+            if (cached.entry) items.push({ ...entryWithCandidateNames(cached.entry, c), enabled: fileEnabled });
             continue;
         }
         if (!SYNC_TEXT_EXTS.has(c.ext)) {
-            if (cached?.entry) items.push(entryWithCandidateNames(cached.entry, c));
+            if (cached?.entry) items.push({ ...entryWithCandidateNames(cached.entry, c), enabled: fileEnabled });
             if (!pendingFolderReparses.has(c.absPath)) {
                 pendingFolderReparses.add(c.absPath);
                 parseFile(c.absPath)
@@ -560,9 +636,9 @@ function readSourceFolderEntries(store = readStore()) {
                 _text: text,
             };
             sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry, error: null });
-            items.push(entry);
+            items.push({ ...entry, enabled: fileEnabled });
         } catch (err) {
-            if (cached?.entry) items.push(entryWithCandidateNames(cached.entry, c));
+            if (cached?.entry) items.push({ ...entryWithCandidateNames(cached.entry, c), enabled: fileEnabled });
             sourceFolderCache.set(c.absPath, {
                 mtimeMs: c.mtimeMs,
                 sizeBytes: c.sizeBytes,
@@ -574,74 +650,157 @@ function readSourceFolderEntries(store = readStore()) {
     return items;
 }
 
+function readSourceFolderEntries(store = readStore()) {
+    const items = [];
+    for (const folder of store.sourceFolders || []) {
+        if (!folder.enabled) continue;
+        for (const entry of readFolderEntries(folder.path, folder.disabledFiles)) {
+            if (entry.enabled) items.push(entry);
+        }
+    }
+    return items;
+}
+
 async function refreshSourceFolder(folderOverride = null) {
-    const folder = folderOverride !== null ? folderOverride : readStore().sourceFolder;
-    if (!folder) return { entries: [], errors: [] };
-    const candidates = listFolderCandidates(folder, { bypassCache: true });
+    const folders = folderOverride !== null ? [folderOverride] : (readStore().sourceFolders || []).map(f => f.path);
     const errors = [];
     const entries = [];
-    for (const c of candidates) {
-        const cached = sourceFolderCache.get(c.absPath);
-        if (cached && cached.mtimeMs === c.mtimeMs && cached.sizeBytes === c.sizeBytes) {
-            if (cached.entry) entries.push(entryWithCandidateNames(cached.entry, c));
-            if (cached.error) errors.push({ name: c.relPath, error: cached.error });
-            continue;
-        }
-        try {
-            const parsed = await parseFile(c.absPath);
-            const entry = {
-                name: c.relPath,
-                baseName: c.name,
-                ext: c.ext,
-                path: c.absPath,
-                sizeBytes: c.sizeBytes,
-                charCount: parsed.charCount,
-                truncated: parsed.truncated,
-                mtimeMs: c.mtimeMs,
-                preview: parsed.text.slice(0, PREVIEW_CHARS),
-                _text: parsed.text,
-            };
-            sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry, error: null });
-            entries.push(entry);
-        } catch (err) {
-            if (cached?.entry) entries.push(entryWithCandidateNames(cached.entry, c));
-            sourceFolderCache.set(c.absPath, {
-                mtimeMs: c.mtimeMs,
-                sizeBytes: c.sizeBytes,
-                entry: cached?.entry || null,
-                error: err.message,
-            });
-            errors.push({ name: c.relPath, error: err.message });
+    for (const folder of folders) {
+        if (!folder) continue;
+        const candidates = listFolderCandidates(folder, { bypassCache: true });
+        for (const c of candidates) {
+            const cached = sourceFolderCache.get(c.absPath);
+            if (cached && cached.mtimeMs === c.mtimeMs && cached.sizeBytes === c.sizeBytes) {
+                if (cached.entry) entries.push(entryWithCandidateNames(cached.entry, c));
+                if (cached.error) errors.push({ name: c.relPath, error: cached.error });
+                continue;
+            }
+            try {
+                const parsed = await parseFile(c.absPath);
+                const entry = {
+                    name: c.relPath,
+                    baseName: c.name,
+                    ext: c.ext,
+                    path: c.absPath,
+                    sizeBytes: c.sizeBytes,
+                    charCount: parsed.charCount,
+                    truncated: parsed.truncated,
+                    mtimeMs: c.mtimeMs,
+                    preview: parsed.text.slice(0, PREVIEW_CHARS),
+                    _text: parsed.text,
+                };
+                sourceFolderCache.set(c.absPath, { mtimeMs: c.mtimeMs, sizeBytes: c.sizeBytes, entry, error: null });
+                entries.push(entry);
+            } catch (err) {
+                if (cached?.entry) entries.push(entryWithCandidateNames(cached.entry, c));
+                sourceFolderCache.set(c.absPath, {
+                    mtimeMs: c.mtimeMs,
+                    sizeBytes: c.sizeBytes,
+                    entry: cached?.entry || null,
+                    error: err.message,
+                });
+                errors.push({ name: c.relPath, error: err.message });
+            }
         }
     }
     return { entries, errors };
 }
 
-async function setSourceFolder(folderPath, profileName = '') {
+async function addSourceFolder(folderPath, profileName = '') {
     const absPath = validateSourceFolderPath(folderPath);
     const { errors } = await refreshSourceFolder(absPath);
     return withStoreLock(() => {
         const store = readStore();
-        store.sourceFolder = absPath;
         const cleanName = typeof profileName === 'string' && profileName.trim() ? profileName.trim().slice(0, 80) : path.basename(absPath);
-        const existing = (store.sourceProfiles || []).find(p => p.folderPath === absPath);
-        const profile = {
-            id: existing?.id || crypto.randomUUID(),
-            name: typeof profileName === 'string' && profileName.trim() ? cleanName : existing?.name || cleanName,
-            folderPath: absPath,
-            lastUsedAt: new Date().toISOString(),
-        };
-        store.sourceProfiles = [profile, ...(store.sourceProfiles || []).filter(p => p.folderPath !== absPath)].slice(0, MAX_SOURCE_PROFILES);
+        const existing = (store.sourceFolders || []).find(f => f.path === absPath);
+        if (existing) {
+            existing.enabled = true;
+            if (typeof profileName === 'string' && profileName.trim()) existing.name = cleanName;
+        } else {
+            store.sourceFolders = [
+                ...(store.sourceFolders || []),
+                { id: crypto.randomUUID(), path: absPath, name: cleanName, enabled: true, disabledFiles: [] },
+            ];
+        }
+        store.sourceFolder = absPath;
         writeStore(store);
         return { ...summarize(store), errors };
     });
 }
 
+async function setSourceFolder(folderPath, profileName = '') {
+    return addSourceFolder(folderPath, profileName);
+}
+
+function toggleSourceFolder(id, enabled) {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a folder id');
+    return withStoreLock(() => {
+        const store = readStore();
+        const folder = (store.sourceFolders || []).find(f => f.id === id);
+        if (folder) folder.enabled = Boolean(enabled);
+        writeStore(store);
+        return summarize(store);
+    });
+}
+
+function toggleFolderFile(folderId, relPath, enabled) {
+    if (typeof folderId !== 'string' || !folderId.trim()) throw new Error('Expected a folder id');
+    if (typeof relPath !== 'string' || !relPath.trim()) throw new Error('Expected a file path');
+    return withStoreLock(() => {
+        const store = readStore();
+        const folder = (store.sourceFolders || []).find(f => f.id === folderId);
+        if (folder) {
+            const set = new Set(folder.disabledFiles || []);
+            if (enabled) set.delete(relPath);
+            else set.add(relPath);
+            folder.disabledFiles = [...set];
+        }
+        writeStore(store);
+        return summarize(store);
+    });
+}
+
+function removeSourceFolder(id) {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a folder id');
+    return withStoreLock(() => {
+        const store = readStore();
+        const target = (store.sourceFolders || []).find(f => f.id === id);
+        store.sourceFolders = (store.sourceFolders || []).filter(f => f.id !== id);
+        if (target) {
+            folderListCache.delete(target.path);
+            if (store.sourceFolder === target.path) store.sourceFolder = null;
+        }
+        writeStore(store);
+        return summarize(store);
+    });
+}
+
+function toggleAutoPrepFolder(enabled) {
+    return withStoreLock(() => {
+        const store = readStore();
+        store.autoPrepEnabled = Boolean(enabled);
+        writeStore(store);
+        return summarize(store);
+    });
+}
+
+function toggleFile(id, enabled) {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a file id');
+    return withStoreLock(() => {
+        const store = readStore();
+        const file = store.files.find(f => f.id === id);
+        if (file) file.enabled = Boolean(enabled);
+        writeStore(store);
+        return summarize(store);
+    });
+}
+
 function clearSourceFolder() {
-    folderListCache = { folder: null, ts: 0, candidates: [] };
+    folderListCache.clear();
     return withStoreLock(() => {
         const store = readStore();
         store.sourceFolder = null;
+        for (const f of store.sourceFolders || []) f.enabled = false;
         writeStore(store);
         return summarize(store);
     });
@@ -653,26 +812,123 @@ function removeSourceProfile(id) {
         const store = readStore();
         const target = (store.sourceProfiles || []).find(p => p.id === id);
         store.sourceProfiles = (store.sourceProfiles || []).filter(p => p.id !== id);
-        if (target && store.sourceFolder === target.folderPath) store.sourceFolder = null;
+        if (target) {
+            store.sourceFolders = (store.sourceFolders || []).filter(f => f.path !== target.folderPath);
+            if (store.sourceFolder === target.folderPath) store.sourceFolder = null;
+        }
+        writeStore(store);
+        return summarize(store);
+    });
+}
+
+function savePreset(name, mode) {
+    if (typeof name !== 'string' || !name.trim()) throw new Error('Expected a preset name');
+    const cleanName = name.trim().slice(0, 80);
+    const cleanMode = mode === 'general_call' ? 'general_call' : 'discussant';
+    return withStoreLock(() => {
+        const store = readStore();
+        const autoPrepEntries = readAutoPrepEntries(store);
+        const activeSources = {
+            autoPrepEnabled: store.autoPrepEnabled !== false,
+            autoPrepDisabledFiles: autoPrepEntries.filter(f => !f.enabled).map(f => f.name),
+            files: store.files.filter(f => f.enabled !== false).map(f => f.path),
+            folders: (store.sourceFolders || []).filter(f => f.enabled).map(f => ({ path: f.path, disabledFiles: f.disabledFiles || [] })),
+        };
+        const existing = (store.presets || []).find(p => p.name.toLowerCase() === cleanName.toLowerCase());
+        const preset = {
+            id: existing?.id || crypto.randomUUID(),
+            name: cleanName,
+            mode: cleanMode,
+            activeSources,
+        };
+        store.presets = [preset, ...(store.presets || []).filter(p => p.id !== preset.id)].slice(0, MAX_PRESETS);
+        writeStore(store);
+        return { ...summarize(store), appliedPreset: preset };
+    });
+}
+
+function applyPreset(id) {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a preset id');
+    return withStoreLock(() => {
+        const store = readStore();
+        const preset = (store.presets || []).find(p => p.id === id);
+        if (!preset) throw new Error('Preset not found');
+        const active = preset.activeSources || {};
+        store.autoPrepEnabled = active.autoPrepEnabled !== false;
+        const autoDisabled = new Set(Array.isArray(active.autoPrepDisabledFiles) ? active.autoPrepDisabledFiles : []);
+        for (const entry of readAutoPrepEntries(store)) {
+            const shouldEnable = !autoDisabled.has(entry.name);
+            if (entry.enabled !== shouldEnable) {
+                store.autoPrepOverrides[entry.name] = { enabled: shouldEnable, mtimeMs: entry.mtimeMs };
+            }
+        }
+        const activeFiles = new Set(Array.isArray(active.files) ? active.files : []);
+        for (const f of store.files) {
+            f.enabled = activeFiles.has(f.path);
+        }
+        const activeFolders = new Map(
+            (Array.isArray(active.folders) ? active.folders : []).map(f => [
+                path.resolve(f.path),
+                Array.isArray(f.disabledFiles) ? f.disabledFiles : [],
+            ])
+        );
+        for (const f of store.sourceFolders || []) {
+            if (activeFolders.has(f.path)) {
+                f.enabled = true;
+                f.disabledFiles = activeFolders.get(f.path);
+            } else {
+                f.enabled = false;
+            }
+        }
+        writeStore(store);
+        return { ...summarize(store), mode: preset.mode, appliedPreset: preset };
+    });
+}
+
+function deletePreset(id) {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a preset id');
+    return withStoreLock(() => {
+        const store = readStore();
+        store.presets = (store.presets || []).filter(p => p.id !== id);
         writeStore(store);
         return summarize(store);
     });
 }
 
 function summarize(store) {
-    const files = store.files.map(({ text, ...meta }) => ({ ...meta, preview: text.slice(0, PREVIEW_CHARS) }));
+    const files = store.files.map(({ text, ...meta }) => ({
+        ...meta,
+        enabled: meta.enabled !== false,
+        preview: text.slice(0, PREVIEW_CHARS),
+    }));
+    const filesChars = store.files.filter(f => f.enabled !== false).reduce((sum, f) => sum + f.charCount, 0);
     const autoPrep = readAutoPrepEntries(store).map(({ _text, ...meta }) => meta);
-    const autoPrepChars = autoPrep.filter(f => f.enabled).reduce((sum, f) => sum + f.charCount, 0);
-    const sourceFolderFiles = readSourceFolderEntries(store).map(({ _text, ...meta }) => meta);
+    const autoPrepEnabled = store.autoPrepEnabled !== false;
+    const autoPrepChars = autoPrepEnabled ? autoPrep.filter(f => f.enabled).reduce((sum, f) => sum + f.charCount, 0) : 0;
+    const sourceFolders = (store.sourceFolders || []).map(f => {
+        const folderFiles = readFolderEntries(f.path, f.disabledFiles).map(({ _text, ...meta }) => meta);
+        return {
+            id: f.id,
+            path: f.path,
+            name: f.name,
+            enabled: f.enabled,
+            files: folderFiles,
+        };
+    });
+    const sourceFolderFiles = sourceFolders.filter(f => f.enabled).flatMap(f => f.files.filter(file => file.enabled));
     const sourceFolderChars = sourceFolderFiles.reduce((sum, f) => sum + f.charCount, 0);
-    const totalChars = store.notes.length + store.files.reduce((sum, f) => sum + f.charCount, 0) + autoPrepChars + sourceFolderChars;
+    const firstEnabledFolder = sourceFolders.find(f => f.enabled)?.path || null;
+    const totalChars = store.notes.length + filesChars + autoPrepChars + sourceFolderChars;
     return {
         files,
         notes: store.notes,
         autoPrep,
-        sourceFolder: store.sourceFolder || null,
+        autoPrepEnabled,
+        sourceFolder: firstEnabledFolder,
         sourceFolderFiles,
+        sourceFolders,
         sourceProfiles: store.sourceProfiles || [],
+        presets: store.presets || [],
         totalChars,
     };
 }
@@ -720,8 +976,11 @@ function clearAll() {
             files: [],
             notes: '',
             autoPrepOverrides: existing.autoPrepOverrides || {},
+            autoPrepEnabled: existing.autoPrepEnabled !== false,
             sourceFolder: null,
             sourceProfiles: existing.sourceProfiles || [],
+            sourceFolders: existing.sourceFolders || [],
+            presets: existing.presets || [],
         };
         writeStore(store);
         return summarize(store);
@@ -741,9 +1000,13 @@ function setNotes(notes) {
 function promptItems(store = readStore()) {
     const items = [];
     if (store.notes.trim()) items.push({ name: PREP_BRIEF, text: store.notes.trim() });
-    for (const f of store.files) items.push({ name: f.name, text: f.text });
-    for (const f of readAutoPrepEntries(store)) {
-        if (f.enabled) items.push({ name: f.name, text: f._text });
+    for (const f of store.files) {
+        if (f.enabled !== false) items.push({ name: f.name, text: f.text });
+    }
+    if (store.autoPrepEnabled !== false) {
+        for (const f of readAutoPrepEntries(store)) {
+            if (f.enabled) items.push({ name: f.name, text: f._text });
+        }
     }
     for (const f of readSourceFolderEntries(store)) {
         items.push({ name: f.name, text: f._text, fromSourceFolder: true });
@@ -882,6 +1145,51 @@ function registerPrepIpcHandlers(ipcMain, dialog, { getParentWindow = parentWind
     ipcMain.handle(
         'prep:remove-source-profile',
         wrap(id => removeSourceProfile(id))
+    );
+
+    ipcMain.handle(
+        'prep:add-source-folder',
+        wrap((folderPath, profileName) => addSourceFolder(folderPath, profileName))
+    );
+
+    ipcMain.handle(
+        'prep:toggle-source-folder',
+        wrap((id, enabled) => toggleSourceFolder(id, enabled))
+    );
+
+    ipcMain.handle(
+        'prep:toggle-folder-file',
+        wrap((folderId, relPath, enabled) => toggleFolderFile(folderId, relPath, enabled))
+    );
+
+    ipcMain.handle(
+        'prep:remove-source-folder',
+        wrap(id => removeSourceFolder(id))
+    );
+
+    ipcMain.handle(
+        'prep:toggle-auto-prep-folder',
+        wrap(enabled => toggleAutoPrepFolder(enabled))
+    );
+
+    ipcMain.handle(
+        'prep:toggle-file',
+        wrap((id, enabled) => toggleFile(id, enabled))
+    );
+
+    ipcMain.handle(
+        'prep:save-preset',
+        wrap((name, mode) => savePreset(name, mode))
+    );
+
+    ipcMain.handle(
+        'prep:apply-preset',
+        wrap(id => applyPreset(id))
+    );
+
+    ipcMain.handle(
+        'prep:delete-preset',
+        wrap(id => deletePreset(id))
     );
 
     ipcMain.handle(
@@ -1057,8 +1365,17 @@ module.exports = {
     clearAll,
     setNotes,
     setSourceFolder,
+    addSourceFolder,
+    toggleSourceFolder,
+    toggleFolderFile,
+    removeSourceFolder,
+    toggleAutoPrepFolder,
+    toggleFile,
     clearSourceFolder,
     removeSourceProfile,
+    savePreset,
+    applyPreset,
+    deletePreset,
     refreshSourceFolder,
     getState,
     getPrepContextForPrompt,

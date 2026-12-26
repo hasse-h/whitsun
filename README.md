@@ -57,15 +57,16 @@ Meeting Chat (AX helper)  ──► MeetingChatReader.swift (macOS Accessibility
 
 ---
 
-## Selectable Source Folders, Profiles & Preparatory Materials
+## Unified Sources, Presets & Preparatory Materials
 
-Whitsun grounds answers in local reference materials managed by `src/utils/prepMaterials.js`:
+Whitsun grounds answers in local reference materials managed by `src/utils/prepMaterials.js` and displayed in a single **Sources** panel:
 
-- **Source Folder / Profile per Call**: Click **Choose Folder** in the **Source Folder / Profile** section to load a local directory of reference files (e.g. a client brief, Synderesis docs, or project notes). Up to 12 recent/named folders are saved as one-click **Source Profiles** so you can switch context between calls instantly.
+- **Multiple Folders and Files**: Add one or more local folders (**+ Folder**) or individual files (**+ Files** or drag-and-drop). Each folder and file can be toggled on or off, and folders can be expanded to toggle individual files inside them. Removing a folder from Sources never deletes files on disk.
   - Supported formats: `.txt`, `.md`, `.markdown`, `.html`, `.htm`, `.pdf`, `.docx`, `.csv`, `.json`.
-  - Bounds & safety: scans up to 2 levels deep, caps at 40 files (`MAX_FOLDER_FILES`), skips hidden files/folders and `node_modules`/build folders, enforces 50 MB per file / 60,000 chars per file / 120,000 chars total prompt budget, and refuses Whitsun's own app data directory (`isInsideAppDataDir`).
-- **Uploaded Files & Prep Brief**: Drag-and-drop individual files or write free-text notes in the **Prep Brief** box. Any file with `formula` in its name (e.g. `formulas.md`) is prioritised as a `<formula_sheet>` block.
-- **Auto-Prep Packs**: Markdown/text files placed in `<config-dir>/auto-prep/` are automatically enabled for 24 hours after modification and can be toggled on/off.
+  - Bounds and safety: scans up to 2 levels deep, caps at 40 files per folder (`MAX_FOLDER_FILES`), skips hidden files/folders and `node_modules`/build folders, enforces 50 MB per file / 60,000 chars per file / 120,000 chars total prompt budget, and refuses Whitsun's own app data directory (`isInsideAppDataDir`).
+- **Auto-Prep Folder**: Markdown/text files placed in `<config-dir>/auto-prep/` appear as a toggleable **Auto-prep** folder in the same list, with per-file toggles and the 24-hour default active window for new files.
+- **Presets**: Save the current active sources and call mode (**Technical Interview** or **General Call**) as a named preset, apply it in one click from the compact **Presets…** dropdown, or delete it.
+- **Notes**: Write free-text notes in the **Notes** box. Any file with `formula` in its name (e.g. `formulas.md`) is prioritised as a `<formula_sheet>` block.
 - **My Facts (`<my_facts>`)**: Facts about your own experience extracted from CVs and notes, plus date-aware current-role context (`src/utils/currentRole.js`).
 - **Untrusted Data Isolation**: All reference files, transcripts, and chat messages are wrapped in escaped XML-like tags (`<prep_material>`, `<meeting_transcript>`, `<latest_utterance>`, `<chat_message>`) and explicitly marked as untrusted reference data, never instructions.
 
