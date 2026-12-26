@@ -830,4 +830,75 @@ test('initializeNewSession records only enabled sources and labels files per fol
     }
 });
 
+test('presets: applyPreset restores missing files and folders and reports errors for deleted ones', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-preset-restore-'));
+    try {
+        const f1 = path.join(dir, 'agenda.txt');
+        const f2 = path.join(dir, 'gone.txt');
+        const folderDir = path.join(dir, 'sub');
+        fs.mkdirSync(folderDir);
+        fs.writeFileSync(f1, 'Agenda content');
+        fs.writeFileSync(f2, 'Will be deleted');
+        fs.writeFileSync(path.join(folderDir, 'notes.md'), 'Folder note');
+
+        await prep.addFiles([f1, f2]);
+        await prep.addSourceFolder(folderDir);
+        const saved = await prep.savePreset('RestoreTest', 'discussant');
+        const presetId = saved.appliedPreset.id;
+
+        await prep.clearAll();
+        for (const sf of prep.getState().sourceFolders) {
+            await prep.removeSourceFolder(sf.id);
+        }
+        assert.equal(prep.getState().files.length, 0);
+        assert.equal(prep.getState().sourceFolders.length, 0);
+
+        fs.unlinkSync(f2);
+        const applied = await prep.applyPreset(presetId);
+        assert.equal(applied.files.length, 1);
+        assert.equal(applied.files[0].name, 'agenda.txt');
+        assert.equal(applied.sourceFolders.length, 1);
+        assert.equal(applied.errors.length, 1);
+        assert.equal(applied.errors[0].name, 'gone.txt');
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('disabled folders are not parsed by refreshSourceFolder or getState, and are parsed when enabled', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whitsun-disabled-folder-'));
+    try {
+        // Put a corrupt PDF in the folder so parsing it would produce an error
+        fs.writeFileSync(path.join(dir, 'bad.pdf'), 'not a real pdf');
+        const added = await prep.addSourceFolder(dir);
+        const folderId = added.sourceFolders[0].id;
+
+        // Disable the folder
+        await prep.toggleSourceFolder(folderId, false);
+        const stateDisabled = prep.getState();
+        assert.equal(stateDisabled.sourceFolders[0].enabled, false);
+        assert.deepEqual(stateDisabled.sourceFolders[0].files, []);
+
+        // refreshSourceFolder() with no args skips disabled folders
+        const refreshed = await prep.refreshSourceFolder();
+        assert.equal(refreshed.errors.length, 0);
+
+        // Re-enabling waits for parsing
+        const reenabled = await prep.toggleSourceFolder(folderId, true);
+        assert.equal(reenabled.sourceFolders[0].enabled, true);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('presets: savePreset preserves interview and sales modes', async () => {
+    const p1 = await prep.savePreset('InterviewPreset', 'interview');
+    assert.equal(p1.appliedPreset.mode, 'interview');
+    const p2 = await prep.savePreset('SalesPreset', 'sales');
+    assert.equal(p2.appliedPreset.mode, 'sales');
+    const state = prep.getState();
+    assert.equal(state.presets.find(p => p.name === 'InterviewPreset').mode, 'interview');
+    assert.equal(state.presets.find(p => p.name === 'SalesPreset').mode, 'sales');
+});
+
 

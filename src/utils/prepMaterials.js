@@ -89,6 +89,12 @@ function normalizeSourceFolders(data, legacySourceFolder, sourceProfiles) {
     return result;
 }
 
+const VALID_PRESET_MODES = new Set(['discussant', 'general_call', 'interview', 'sales', 'meeting', 'presentation', 'negotiation']);
+
+function normalizePresetMode(mode) {
+    return typeof mode === 'string' && VALID_PRESET_MODES.has(mode) ? mode : 'discussant';
+}
+
 function normalizePresets(data) {
     if (!Array.isArray(data.presets)) return [];
     return data.presets
@@ -96,7 +102,7 @@ function normalizePresets(data) {
         .map(p => ({
             id: typeof p.id === 'string' && p.id ? p.id : crypto.randomUUID(),
             name: p.name.trim().slice(0, 80),
-            mode: p.mode === 'general_call' ? 'general_call' : 'discussant',
+            mode: normalizePresetMode(p.mode),
             activeSources: p.activeSources && typeof p.activeSources === 'object' ? p.activeSources : {},
         }))
         .slice(0, MAX_PRESETS);
@@ -662,7 +668,10 @@ function readSourceFolderEntries(store = readStore()) {
 }
 
 async function refreshSourceFolder(folderOverride = null) {
-    const folders = folderOverride !== null ? [folderOverride] : (readStore().sourceFolders || []).map(f => f.path);
+    const folders =
+        folderOverride !== null
+            ? [folderOverride]
+            : (readStore().sourceFolders || []).filter(f => f.enabled).map(f => f.path);
     const errors = [];
     const entries = [];
     for (const folder of folders) {
@@ -732,12 +741,19 @@ async function setSourceFolder(folderPath, profileName = '') {
     return addSourceFolder(folderPath, profileName);
 }
 
-function toggleSourceFolder(id, enabled) {
+async function toggleSourceFolder(id, enabled) {
     if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a folder id');
+    const willEnable = Boolean(enabled);
+    if (willEnable) {
+        const existing = (readStore().sourceFolders || []).find(f => f.id === id);
+        if (existing && !existing.enabled) {
+            await refreshSourceFolder(existing.path);
+        }
+    }
     return withStoreLock(() => {
         const store = readStore();
         const folder = (store.sourceFolders || []).find(f => f.id === id);
-        if (folder) folder.enabled = Boolean(enabled);
+        if (folder) folder.enabled = willEnable;
         writeStore(store);
         return summarize(store);
     });
@@ -824,7 +840,7 @@ function removeSourceProfile(id) {
 function savePreset(name, mode) {
     if (typeof name !== 'string' || !name.trim()) throw new Error('Expected a preset name');
     const cleanName = name.trim().slice(0, 80);
-    const cleanMode = mode === 'general_call' ? 'general_call' : 'discussant';
+    const cleanMode = normalizePresetMode(mode);
     return withStoreLock(() => {
         const store = readStore();
         const autoPrepEntries = readAutoPrepEntries(store);
@@ -847,8 +863,60 @@ function savePreset(name, mode) {
     });
 }
 
-function applyPreset(id) {
+async function applyPreset(id) {
     if (typeof id !== 'string' || !id.trim()) throw new Error('Expected a preset id');
+    const initialStore = readStore();
+    const initialPreset = (initialStore.presets || []).find(p => p.id === id);
+    if (!initialPreset) throw new Error('Preset not found');
+    const initialActive = initialPreset.activeSources || {};
+    const errors = [];
+
+    const existingFilePaths = new Set(initialStore.files.map(f => f.path));
+    const restoredFiles = [];
+    for (const filePath of Array.isArray(initialActive.files) ? initialActive.files : []) {
+        if (typeof filePath !== 'string' || !filePath.trim()) continue;
+        const resolved = path.resolve(filePath);
+        if (existingFilePaths.has(resolved) || existingFilePaths.has(filePath)) continue;
+        try {
+            assertNotAppDataPath(resolved);
+            restoredFiles.push(await parseFile(resolved));
+        } catch (err) {
+            errors.push({ name: path.basename(resolved), error: err.message });
+        }
+    }
+
+    const existingFoldersByPath = new Map((initialStore.sourceFolders || []).map(f => [path.resolve(f.path), f]));
+    const restoredFolders = [];
+    const foldersToRefresh = [];
+    for (const entry of Array.isArray(initialActive.folders) ? initialActive.folders : []) {
+        if (!entry || typeof entry.path !== 'string' || !entry.path.trim()) continue;
+        const resolved = path.resolve(entry.path);
+        const existing = existingFoldersByPath.get(resolved);
+        if (existing) {
+            if (!existing.enabled) foldersToRefresh.push(existing.path);
+            continue;
+        }
+        try {
+            assertNotAppDataPath(resolved);
+            if (!fs.statSync(resolved).isDirectory()) throw new Error('Not a folder');
+            restoredFolders.push({
+                id: crypto.randomUUID(),
+                path: resolved,
+                name: path.basename(resolved),
+                enabled: true,
+                disabledFiles: Array.isArray(entry.disabledFiles) ? entry.disabledFiles : [],
+            });
+            foldersToRefresh.push(resolved);
+        } catch (err) {
+            errors.push({ name: path.basename(resolved), error: err.message });
+        }
+    }
+
+    for (const folderPath of foldersToRefresh) {
+        const refreshed = await refreshSourceFolder(folderPath);
+        if (refreshed?.errors?.length) errors.push(...refreshed.errors);
+    }
+
     return withStoreLock(() => {
         const store = readStore();
         const preset = (store.presets || []).find(p => p.id === id);
@@ -872,9 +940,18 @@ function applyPreset(id) {
                 }
             }
         }
-        const activeFiles = new Set(Array.isArray(active.files) ? active.files : []);
+        for (const parsed of restoredFiles) {
+            store.files = store.files.filter(f => f.path !== parsed.path);
+            store.files.push(parsed);
+        }
+        const activeFiles = new Set((Array.isArray(active.files) ? active.files : []).map(p => path.resolve(p)));
         for (const f of store.files) {
-            f.enabled = activeFiles.has(f.path);
+            f.enabled = activeFiles.has(path.resolve(f.path));
+        }
+        for (const folder of restoredFolders) {
+            if (!(store.sourceFolders || []).some(f => path.resolve(f.path) === folder.path)) {
+                store.sourceFolders = [...(store.sourceFolders || []), folder];
+            }
         }
         const activeFolders = new Map(
             (Array.isArray(active.folders) ? active.folders : []).map(f => [
@@ -883,15 +960,16 @@ function applyPreset(id) {
             ])
         );
         for (const f of store.sourceFolders || []) {
-            if (activeFolders.has(f.path)) {
+            const resolved = path.resolve(f.path);
+            if (activeFolders.has(resolved)) {
                 f.enabled = true;
-                f.disabledFiles = activeFolders.get(f.path);
+                f.disabledFiles = activeFolders.get(resolved);
             } else {
                 f.enabled = false;
             }
         }
         writeStore(store);
-        return { ...summarize(store), mode: preset.mode, appliedPreset: preset };
+        return { ...summarize(store), mode: preset.mode, appliedPreset: preset, errors };
     });
 }
 
@@ -916,7 +994,7 @@ function summarize(store) {
     const autoPrepEnabled = store.autoPrepEnabled !== false;
     const autoPrepChars = autoPrepEnabled ? autoPrep.filter(f => f.enabled).reduce((sum, f) => sum + f.charCount, 0) : 0;
     const sourceFolders = (store.sourceFolders || []).map(f => {
-        const folderFiles = readFolderEntries(f.path, f.disabledFiles).map(({ _text, ...meta }) => meta);
+        const folderFiles = f.enabled ? readFolderEntries(f.path, f.disabledFiles).map(({ _text, ...meta }) => meta) : [];
         return {
             id: f.id,
             path: f.path,

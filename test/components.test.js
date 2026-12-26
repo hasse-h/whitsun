@@ -526,3 +526,31 @@ test('MainView passes selectedProfile to prep-materials-panel and handles mode-c
     assert.deepEqual(changes, ['discussant']);
 });
 
+test('PrepMaterialsPanel preset dropdown clears on failure, clears on mode mismatch, and syncs select.value', async () => {
+    const { PrepMaterialsPanel } = await import('../src/components/views/PrepMaterialsPanel.js');
+    const panel = new PrepMaterialsPanel();
+    const selectEl = { value: '' };
+    Object.defineProperty(panel, 'shadowRoot', {
+        value: { querySelector: sel => (sel === '.preset-select' ? selectEl : null) },
+        configurable: true,
+    });
+    panel._presets = [{ id: 'p1', name: 'Call', mode: 'general_call' }];
+    panel.selectedProfile = 'general_call';
+    panel._selectedPresetId = 'p1';
+
+    // Failed apply clears selection and resets select.value
+    panel._call = async () => null;
+    selectEl.value = 'p1';
+    await panel._onSelectPreset({ target: { value: 'p1' } });
+    assert.equal(panel._selectedPresetId, '');
+    assert.equal(selectEl.value, '');
+
+    // Mode mismatch clears selection and syncs select.value
+    panel._selectedPresetId = 'p1';
+    selectEl.value = 'p1';
+    panel.selectedProfile = 'interview';
+    panel.updated(new Map([['selectedProfile', 'general_call']]));
+    assert.equal(panel._selectedPresetId, '');
+    assert.equal(selectEl.value, '');
+});
+

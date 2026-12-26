@@ -69,15 +69,15 @@ test('prep materials: add notes, attach files, remove, clear', async () => {
         dialog.showOpenDialog = async () => ({ canceled: false, filePaths });
     }, fixtures);
     await panel.getByRole('button', { name: '+ Files' }).click();
-    await panel.locator('.source-row', { hasText: 'talking-points.md' }).waitFor();
-    assert.equal(await panel.locator('.source-row').count(), 2);
+    await panel.locator('.attached-file-row', { hasText: 'talking-points.md' }).waitFor();
+    assert.equal(await panel.locator('.attached-file-row').count(), 2);
 
     await panel.getByRole('button', { name: 'Remove sample-agenda.txt' }).click();
-    await panel.locator('.source-row', { hasText: 'sample-agenda.txt' }).waitFor({ state: 'detached' });
-    assert.equal(await panel.locator('.source-row').count(), 1);
+    await panel.locator('.attached-file-row', { hasText: 'sample-agenda.txt' }).waitFor({ state: 'detached' });
+    assert.equal(await panel.locator('.attached-file-row').count(), 1);
 
     await panel.getByRole('button', { name: 'Clear' }).click();
-    await panel.locator('.source-row').first().waitFor({ state: 'detached' });
+    await panel.locator('.attached-file-row').first().waitFor({ state: 'detached' });
     assert.equal(await notes.inputValue(), '');
     assert.match(await panel.locator('.summary').textContent(), /0 chars/);
     assert.deepEqual(errors, []);

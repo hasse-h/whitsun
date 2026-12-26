@@ -457,11 +457,33 @@ export class PrepMaterialsPanel extends LitElement {
 
     async _onSelectPreset(e) {
         const id = e.target.value;
-        this._selectedPresetId = id;
-        if (!id) return;
+        if (!id) {
+            this._selectedPresetId = '';
+            return;
+        }
         const data = await this._call('prep:apply-preset', id);
-        if (data?.mode) {
+        if (!data) {
+            this._selectedPresetId = '';
+            const select = this.shadowRoot?.querySelector('.preset-select');
+            if (select) select.value = '';
+            return;
+        }
+        this._selectedPresetId = id;
+        if (data.mode) {
             this.dispatchEvent(new CustomEvent('mode-change', { detail: { mode: data.mode }, bubbles: true, composed: true }));
+        }
+    }
+
+    updated(changedProperties) {
+        if (changedProperties.has('selectedProfile') && this._selectedPresetId) {
+            const preset = this._presets.find(p => p.id === this._selectedPresetId);
+            if (!preset || preset.mode !== this.selectedProfile) {
+                this._selectedPresetId = '';
+            }
+        }
+        const select = this.shadowRoot?.querySelector('.preset-select');
+        if (select && select.value !== (this._selectedPresetId || '')) {
+            select.value = this._selectedPresetId || '';
         }
     }
 
@@ -615,7 +637,7 @@ export class PrepMaterialsPanel extends LitElement {
                 />
                 <span class="source-name" title=${folder.path}>${folder.name} (${activeFiles.length}/${(folder.files || []).length})</span>
                 <span class="source-meta">${formatChars(chars)}</span>
-                <button type="button" class="icon-btn" title="Remove folder from Sources" @click=${() => this._onRemoveFolder(folder.id)}>×</button>
+                <button type="button" class="icon-btn" title="Remove folder from Sources" aria-label="Remove ${folder.name}" @click=${() => this._onRemoveFolder(folder.id)}>×</button>
             </div>
             ${
                 expanded
@@ -649,7 +671,7 @@ export class PrepMaterialsPanel extends LitElement {
 
     _renderFileRow(file) {
         return html`
-            <div class="source-row ${file.enabled !== false ? '' : 'disabled'}">
+            <div class="source-row attached-file-row ${file.enabled !== false ? '' : 'disabled'}">
                 <input
                     type="checkbox"
                     class="source-check"
@@ -659,7 +681,7 @@ export class PrepMaterialsPanel extends LitElement {
                 />
                 <span class="source-name" title=${file.path}>${file.name}</span>
                 <span class="source-meta">${formatChars(file.charCount)}</span>
-                <button type="button" class="icon-btn" title="Remove file" @click=${() => this._onRemoveFile(file.id)}>×</button>
+                <button type="button" class="icon-btn" title="Remove file" aria-label="Remove ${file.name}" @click=${() => this._onRemoveFile(file.id)}>×</button>
             </div>
         `;
     }
