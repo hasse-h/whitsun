@@ -298,77 +298,115 @@ export class PrepMaterialsPanel extends LitElement {
         this._busy = false;
         this._error = '';
         this._notesTimer = null;
-        this._notesDirty = false;
+        this._notesSaving = null;
+        this._notesVersion = 0;
+        this._errorTimer = null;
+        this._onWindowFocus = () => this._refreshAutoPrep();
+        // Start (button or Cmd+Enter) asks every panel to finish saving the notes before the prompt is built.
+        this._onFlushRequest = e => {
+            if (!Array.isArray(e.detail?.pending)) return;
+            const save = this._pendingNotesSave();
+            if (save) e.detail.pending.push(save);
+        };
     }
 
     connectedCallback() {
         super.connectedCallback();
-        this._loadState();
+        this._call('prep:get-state');
+        window.addEventListener('focus', this._onWindowFocus);
+        window.addEventListener('discussant:flush-prep', this._onFlushRequest);
     }
 
     disconnectedCallback() {
-        this.flushPendingNotes();
         super.disconnectedCallback();
+        window.removeEventListener('focus', this._onWindowFocus);
+        window.removeEventListener('discussant:flush-prep', this._onFlushRequest);
+        if (this._notesTimer) this._flushNotes();
+        clearTimeout(this._errorTimer);
     }
 
-    _applyState(data) {
+    _applyState(data, { keepNotes = false } = {}) {
         if (!data) return;
         this._files = Array.isArray(data.files) ? data.files : [];
         this._autoPrep = Array.isArray(data.autoPrep) ? data.autoPrep : [];
         this._autoPrepEnabled = data.autoPrepEnabled !== false;
         this._sourceFolders = Array.isArray(data.sourceFolders) ? data.sourceFolders : [];
         this._presets = Array.isArray(data.presets) ? data.presets : [];
-        if (!this._notesDirty) {
+        if (!keepNotes && !this._notesTimer && !this._notesSaving) {
             this._notes = typeof data.notes === 'string' ? data.notes : '';
         }
         this._totalChars = typeof data.totalChars === 'number' ? data.totalChars : 0;
+        if (data.errors?.length) {
+            this._showError(data.errors.map(e => `${e.name}: ${e.error}`).join('\n'));
+        }
     }
 
-    async _runIpc(channel, ...args) {
+    _showError(message) {
+        this._error = message;
+        clearTimeout(this._errorTimer);
+        this._errorTimer = setTimeout(() => (this._error = ''), 8000);
+        if (typeof this.dispatchEvent === 'function') {
+            this.dispatchEvent(new CustomEvent('prep-error', { detail: { message }, bubbles: true, composed: true }));
+        }
+    }
+
+    async _withBusy(fn) {
+        this._busy = true;
+        try {
+            await fn();
+        } finally {
+            this._busy = false;
+            if (typeof this.dispatchEvent === 'function') {
+                this.dispatchEvent(
+                    new CustomEvent('prep-changed', {
+                        detail: { files: this._files.length, totalChars: this._totalChars },
+                        bubbles: true,
+                        composed: true,
+                    })
+                );
+            }
+        }
+    }
+
+    _notifyPrepChanged() {
+        if (typeof this.dispatchEvent === 'function') {
+            this.dispatchEvent(new CustomEvent('prep-changed', { bubbles: true, composed: true }));
+        }
+    }
+
+    async _call(channel, ...args) {
         const api = ipc();
         if (!api?.invoke) return null;
-        const res = await api.invoke(channel, ...args);
-        if (res && res.success) {
-            this._error = '';
-            this._applyState(res.data);
+        const notesVersion = this._notesVersion;
+        try {
+            const res = await api.invoke(channel, ...args);
+            if (!res?.success) throw new Error(res?.error || 'Request failed');
+            // The user typed while this request was in flight: its copy of the notes is already stale.
+            this._applyState(res.data, { keepNotes: notesVersion !== this._notesVersion });
+            if (channel !== 'prep:get-state') this._notifyPrepChanged();
             return res.data;
-        }
-        this._error = res?.error || 'Request failed';
-        return null;
-    }
-
-    async _loadState() {
-        await this._runIpc('prep:get-state');
-    }
-
-    async _pickFiles() {
-        this._busy = true;
-        try {
-            const data = await this._runIpc('prep:pick-files');
-            if (data?.errors?.length) {
-                this._error = data.errors.map(e => `${e.name}: ${e.error}`).join('; ');
-            }
-        } finally {
-            this._busy = false;
+        } catch (err) {
+            this._showError(err.message);
+            return null;
         }
     }
 
-    async _pickFolder() {
-        this._busy = true;
-        try {
-            const data = await this._runIpc('prep:pick-source-folder');
-            if (data?.errors?.length) {
-                this._error = data.errors.map(e => `${e.name}: ${e.error}`).join('; ');
-            }
-        } finally {
-            this._busy = false;
-        }
+    _refreshAutoPrep() {
+        return this._call('prep:list-auto-prep');
     }
 
-    async _clearAll() {
-        this._notesDirty = false;
+    _pickFiles() {
+        return this._withBusy(() => this._call('prep:pick-files'));
+    }
+
+    _pickFolder() {
+        return this._withBusy(() => this._call('prep:pick-source-folder'));
+    }
+
+    _clearAll() {
         clearTimeout(this._notesTimer);
-        await this._runIpc('prep:clear-all');
+        this._notesTimer = null;
+        return this._withBusy(() => this._call('prep:clear-all'));
     }
 
     _toggleExpand(key) {
@@ -376,42 +414,42 @@ export class PrepMaterialsPanel extends LitElement {
     }
 
     async _onToggleAutoPrepFolder(e) {
-        await this._runIpc('prep:toggle-auto-prep-folder', e.target.checked);
+        await this._call('prep:toggle-auto-prep-folder', e.target.checked);
     }
 
     async _onToggleAutoPrepFile(name, e) {
-        await this._runIpc('prep:toggle-auto-prep', name, e.target.checked);
+        await this._call('prep:toggle-auto-prep', name, e.target.checked);
     }
 
     async _onDeleteAutoPrepFile(name) {
-        await this._runIpc('prep:delete-auto-prep', name);
+        await this._call('prep:delete-auto-prep', name);
     }
 
     async _onToggleFolder(id, e) {
-        await this._runIpc('prep:toggle-source-folder', id, e.target.checked);
+        await this._call('prep:toggle-source-folder', id, e.target.checked);
     }
 
     async _onToggleFolderFile(folderId, relPath, e) {
-        await this._runIpc('prep:toggle-folder-file', folderId, relPath, e.target.checked);
+        await this._call('prep:toggle-folder-file', folderId, relPath, e.target.checked);
     }
 
     async _onRemoveFolder(id) {
-        await this._runIpc('prep:remove-source-folder', id);
+        await this._call('prep:remove-source-folder', id);
     }
 
     async _onToggleFile(id, e) {
-        await this._runIpc('prep:toggle-file', id, e.target.checked);
+        await this._call('prep:toggle-file', id, e.target.checked);
     }
 
     async _onRemoveFile(id) {
-        await this._runIpc('prep:remove-file', id);
+        await this._call('prep:remove-file', id);
     }
 
     async _onSelectPreset(e) {
         const id = e.target.value;
         this._selectedPresetId = id;
         if (!id) return;
-        const data = await this._runIpc('prep:apply-preset', id);
+        const data = await this._call('prep:apply-preset', id);
         if (data?.mode) {
             this.dispatchEvent(new CustomEvent('mode-change', { detail: { mode: data.mode }, bubbles: true, composed: true }));
         }
@@ -420,7 +458,7 @@ export class PrepMaterialsPanel extends LitElement {
     async _onSavePreset() {
         const name = this._presetName.trim();
         if (!name) return;
-        const data = await this._runIpc('prep:save-preset', name, this.selectedProfile || 'discussant');
+        const data = await this._call('prep:save-preset', name, this.selectedProfile || 'discussant');
         if (data?.appliedPreset?.id) {
             this._selectedPresetId = data.appliedPreset.id;
         }
@@ -430,49 +468,65 @@ export class PrepMaterialsPanel extends LitElement {
 
     async _onDeletePreset() {
         if (!this._selectedPresetId) return;
-        await this._runIpc('prep:delete-preset', this._selectedPresetId);
+        await this._call('prep:delete-preset', this._selectedPresetId);
         this._selectedPresetId = '';
     }
 
     _onNotesInput(e) {
         this._notes = e.target.value;
-        this._notesDirty = true;
+        this._notesVersion++;
         clearTimeout(this._notesTimer);
-        this._notesTimer = setTimeout(() => this.flushPendingNotes(), NOTES_SAVE_DELAY_MS);
+        this._notesTimer = setTimeout(() => this._flushNotes(), NOTES_SAVE_DELAY_MS);
     }
 
-    async flushPendingNotes() {
-        if (!this._notesDirty) return;
+    _flushNotes() {
         clearTimeout(this._notesTimer);
-        this._notesDirty = false;
-        await this._runIpc('prep:set-notes', this._notes);
+        this._notesTimer = null;
+        const save = (async () => {
+            try {
+                const res = await ipc().invoke('prep:set-notes', this._notes);
+                if (!res?.success) throw new Error(res?.error || 'Could not save notes');
+                this._applyState(res.data, { keepNotes: true });
+                this._notifyPrepChanged();
+            } catch (err) {
+                this._showError(err.message);
+            }
+        })();
+        this._notesSaving = save;
+        save.finally(() => {
+            if (this._notesSaving === save) this._notesSaving = null;
+        });
+        return save;
+    }
+
+    // A save that is scheduled or still in flight; null when the stored notes are current.
+    _pendingNotesSave() {
+        return this._notesTimer ? this._flushNotes() : this._notesSaving;
     }
 
     _onDragOver(e) {
         e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
         this._dragging = true;
     }
 
-    _onDragLeave() {
-        this._dragging = false;
+    _onDragLeave(e) {
+        if (!e.currentTarget.contains(e.relatedTarget)) this._dragging = false;
     }
 
     async _onDrop(e) {
         e.preventDefault();
         this._dragging = false;
-        const dropped = Array.from(e.dataTransfer?.files || [])
-            .map(f => f.path)
-            .filter(Boolean);
-        if (!dropped.length) return;
-        this._busy = true;
-        try {
-            const data = await this._runIpc('prep:add-files', dropped);
-            if (data?.errors?.length) {
-                this._error = data.errors.map(err => `${err.name}: ${err.error}`).join('; ');
-            }
-        } finally {
-            this._busy = false;
+        const paths = [];
+        const rejected = [];
+        for (const file of e.dataTransfer?.files || []) {
+            const ext = file.name.split('.').pop().toLowerCase();
+            const filePath = window.electronAPI?.getPathForFile ? window.electronAPI.getPathForFile(file) : file.path;
+            if (!ACCEPTED_EXTS.includes(ext) || !filePath) rejected.push(file.name);
+            else paths.push(filePath);
         }
+        if (rejected.length) this._showError(`Unsupported file${rejected.length > 1 ? 's' : ''}: ${rejected.join(', ')}`);
+        if (paths.length) await this._withBusy(() => this._call('prep:add-files', paths));
     }
 
     _renderAutoPrepRow() {
@@ -684,10 +738,12 @@ export class PrepMaterialsPanel extends LitElement {
                 <div>
                     <div class="notes-label">Notes</div>
                     <textarea
+                        maxlength="20000"
+                        aria-label="Meeting notes"
                         placeholder="Add call notes, agenda, or context..."
                         .value=${this._notes}
                         @input=${this._onNotesInput}
-                        @blur=${() => this.flushPendingNotes()}
+                        @blur=${() => this._notesTimer && this._flushNotes()}
                     ></textarea>
                 </div>
 
