@@ -1704,6 +1704,18 @@ async function sendImageToVertex(base64Data, prompt) {
     }
 }
 
+// Explains one key term the user clicked in an answer, in the context of that answer.
+async function explainTerm(prompt) {
+    const settings = getVertexSettings();
+    const client = answerClient || createVertexGenAIClient(settings);
+    const response = await client.models.generateContent({
+        model: settings.cascadeModel,
+        contents: [{ role: 'user', parts: [{ text: String(prompt ?? '') }] }],
+        config: { thinkingConfig: { thinkingLevel: resolveThinkingLevel(settings.cascadeModel, settings.thinkingLevel) } },
+    });
+    return response.text || '';
+}
+
 function setupGeminiIpcHandlers(geminiSessionRef) {
     // Store the geminiSessionRef globally for reconnection access
     global.geminiSessionRef = geminiSessionRef;
@@ -1972,5 +1984,6 @@ module.exports = {
     resolveAudioMode,
     sendImageToVertex,
     setupGeminiIpcHandlers,
+    explainTerm,
     formatSpeakerResults,
 };

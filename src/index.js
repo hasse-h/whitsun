@@ -335,6 +335,22 @@ function setupGeneralIpcHandlers() {
         }
     });
 
+    let termExplainer = null;
+    ipcMain.handle('term:explain', async (event, payload) => {
+        try {
+            if (!termExplainer) {
+                const { createTermExplainer } = require('./utils/termExplainer');
+                const { explainTerm } = require('./utils/gemini');
+                termExplainer = createTermExplainer({ generate: prompt => explainTerm(prompt) });
+            }
+            const data = await termExplainer.explain(payload || {});
+            return { success: true, data };
+        } catch (error) {
+            console.error('Explaining a term failed:', error.message);
+            return { success: false, error: error.message || 'Failed to explain term' };
+        }
+    });
+
     // The renderer persists keybinds itself; this only refreshes the in-window shortcut map.
     ipcMain.on('update-keybinds', (event, newKeybinds) => updateKeybinds(newKeybinds));
 

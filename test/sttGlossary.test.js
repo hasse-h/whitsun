@@ -5,7 +5,8 @@ const { DEFAULT_TERMS, MAX_TERMS, extractSttGlossary, createNameCorrector } = re
 const { buildSttConfig, connectWithVocabulary } = require('../src/utils/liveSession');
 
 test('built-in names always come first', () => {
-    assert.deepEqual(extractSttGlossary(), DEFAULT_TERMS);
+    const { ML_SEARCH_TERMS } = require('../src/utils/sttGlossary');
+    assert.deepEqual(extractSttGlossary(), [...DEFAULT_TERMS, ...ML_SEARCH_TERMS]);
     for (const t of ['Hasse', 'Hallström', 'QuTwo', 'Synderesis', 'Zalando', 'twoday', 'Mehiläinen', 'Whitsun'])
         assert.ok(DEFAULT_TERMS.includes(t), t);
 });
@@ -107,4 +108,40 @@ test('STT setup: other failures are not blamed on the hints; refused hints are l
     assert.equal(await connectWithVocabulary(picky, ['Hasse'], () => refused++), 'session');
     assert.equal(await connectWithVocabulary(picky, ['Hasse'], () => refused++), 'session');
     assert.deepEqual([tried, refused], [[['Hasse'], [], []], 1]);
+});
+
+test('extractSttGlossary includes ML/search terms without crowding out user names', () => {
+    const { ML_SEARCH_TERMS } = require('../src/utils/sttGlossary');
+    const glossary = extractSttGlossary({
+        myFacts: 'Alice Wonderland built a system.',
+        prepMaterials: 'Bob Builder worked on ranking.',
+    });
+    assert.ok(glossary.includes('Alice Wonderland'));
+    assert.ok(glossary.includes('Bob Builder'));
+    for (const term of ['InfoNCE', 'NDCG', 'BM25', 'SPLADE', 'ColBERT', 'FlashAttention']) {
+        assert.ok(ML_SEARCH_TERMS.includes(term));
+        assert.ok(glossary.includes(term));
+    }
+});
+
+test('normalizeAsrTerms fixes ML/search mishearings and leaves normal English unchanged', () => {
+    const { normalizeAsrTerms } = require('../src/utils/sttGlossary');
+    assert.equal(normalizeAsrTerms('We used info and CE loss with offline ND CG.'), 'We used InfoNCE loss with offline NDCG.');
+    assert.equal(normalizeAsrTerms('Compare B M 25 against coal bert and flash attention.'), 'Compare BM25 against ColBERT and FlashAttention.');
+    assert.equal(normalizeAsrTerms('Try sparse splayed retrieval or splayed vectors.'), 'Try sparse SPLADE retrieval or SPLADE vectors.');
+    assert.equal(
+        normalizeAsrTerms('Use pre ln, bi encoder, cross encoder, and kv cache on v llm.'),
+        'Use Pre-LN, Bi-Encoder, Cross-Encoder, and KV cache on vLLM.'
+    );
+
+    // Negative cases: ordinary English must not be corrupted
+    const normal = 'The cat splayed its paws on the mat. We have info and coffee, and the coal mine is closed.';
+    assert.equal(normalizeAsrTerms(normal), normal);
+});
+
+test('normalizeAsrTerms keeps the surname Colbert and fixes colbert the model', () => {
+    const { normalizeAsrTerms } = require('../src/utils/sttGlossary');
+    assert.equal(normalizeAsrTerms('Stephen Colbert hosted it.'), 'Stephen Colbert hosted it.');
+    assert.equal(normalizeAsrTerms('How does colbert work?'), 'How does ColBERT work?');
+    assert.equal(normalizeAsrTerms('Compare col bert and Colbert retrieval.'), 'Compare ColBERT and ColBERT retrieval.');
 });
