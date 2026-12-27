@@ -834,6 +834,7 @@ export class AssistantView extends LitElement {
         super.disconnectedCallback();
 
         if (this._onWindowTermKeydown) window.removeEventListener?.('keydown', this._onWindowTermKeydown, true);
+        (this._unsubscribers || []).forEach(off => off());
         this._unsubscribers = [];
     }
 
