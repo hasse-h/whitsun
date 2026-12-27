@@ -335,6 +335,38 @@ function setupGeneralIpcHandlers() {
         }
     });
 
+    let termExplainer = null;
+    ipcMain.handle('term:explain', async (event, payload) => {
+        try {
+            if (!termExplainer) {
+                const { createTermExplainer } = require('./utils/termExplainer');
+                const { createVertexClient } = require('./utils/vertexClient');
+                termExplainer = createTermExplainer({
+                    generate: async prompt => {
+                        const creds = storage.getCredentials();
+                        const prefs = storage.getPreferences();
+                        const model = prefs.cascadeModel || 'gemini-2.5-flash';
+                        const client = createVertexClient({
+                            project: creds.vertexProject,
+                            location: creds.vertexLocation || 'us-central1',
+                            apiKey: creds.apiKey,
+                            serviceAccountJson: creds.serviceAccountJson,
+                        });
+                        const res = await client.models.generateContent({
+                            model,
+                            contents: prompt,
+                        });
+                        return res.text || '';
+                    },
+                });
+            }
+            const data = await termExplainer.explain(payload);
+            return { success: true, data };
+        } catch (error) {
+            return { success: false, error: error.message || 'Failed to explain term' };
+        }
+    });
+
     // The renderer persists keybinds itself; this only refreshes the in-window shortcut map.
     ipcMain.on('update-keybinds', (event, newKeybinds) => updateKeybinds(newKeybinds));
 

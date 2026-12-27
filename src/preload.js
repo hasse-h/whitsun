@@ -38,6 +38,7 @@ const INVOKE_CHANNELS = new Set([
     'my-facts:add-files',
     'my-facts:remove-file',
     'my-facts:pick-files',
+    'term:explain',
     'my-facts:set-text',
     'my-facts:dismiss',
     'my-facts:keep',

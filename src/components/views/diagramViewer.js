@@ -48,7 +48,8 @@ export const diagramStyles = css`
 
     .diagram-viewport {
         position: relative;
-        height: 320px;
+        height: 480px;
+        max-height: 82vh;
         overflow: hidden;
         cursor: grab;
         touch-action: none;
@@ -173,8 +174,8 @@ function createViewport({ svg, size }, { fitHeight = false, maxZoom = 1 } = {}) 
         if (!box.clientWidth) return;
         if (fitHeight) {
             // As tall as the diagram needs at this width, within limits.
-            const natural = size.height * Math.min(1, box.clientWidth / size.width);
-            box.style.height = `${Math.round(Math.min(Math.max(natural + 16, 120), Math.max(240, window.innerHeight * 0.6)))}px`;
+            const natural = size.height * Math.min(maxZoom, box.clientWidth / size.width);
+            box.style.height = `${Math.round(Math.min(Math.max(natural + 16, 200), Math.max(360, window.innerHeight * 0.82)))}px`;
         }
         apply(lib().fitView(size, { width: box.clientWidth, height: box.clientHeight }, maxZoom));
     };
@@ -298,7 +299,7 @@ function openFullSize(drawing, source, root) {
 
 function showDiagram(host, { svg: svgText, source }, root) {
     const drawing = parseSvg(svgText);
-    const viewport = createViewport(drawing, { fitHeight: true });
+    const viewport = createViewport(drawing, { fitHeight: true, maxZoom: 1.8 });
     const toolbar = element('div', 'diagram-toolbar');
     toolbar.append(
         ...zoomButtons(viewport),

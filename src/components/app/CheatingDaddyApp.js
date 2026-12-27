@@ -862,9 +862,9 @@ export class CheatingDaddyApp extends LitElement {
         if (!this._isLiveMode()) return '';
 
         const profileLabels = {
-            discussant: 'Meeting Q&A',
+            discussant: 'Technical Interview',
             general_call: 'General Call',
-            interview: 'Interview',
+            interview: 'Technical Interview',
             sales: 'Sales Call',
             meeting: 'Meeting',
             presentation: 'Presentation',

@@ -31,9 +31,13 @@ const ANSWER_FORMAT = `**RESPONSE FORMAT REQUIREMENTS (read at a glance and said
   3. **Technical points & justifications** (middle section): at most 3 flat bullets (-), each at most 25 words, with no sub-bullets: the concrete technical point, then "because ..." or "over X because ...". No bare claims. Explain a technical term or acronym briefly in brackets on first use (e.g., "KL (Kullback-Leibler) divergence")
   4. \`---\`
   5. **Practical example** (bottom section): one line of at most 30 words starting with "**Example:** ..."
-- These limits are hard: the user has to say the answer aloud. Leave points out instead of making the text longer
-- At most about 3 new acronyms per answer
-- **Formulas and LaTeX only when the question asks for maths.** Then give the one formula that matters ($...$ inline or $$...$$ display)
+- **Exception for architecture, algorithm, model, or core concept explanations:** when the interviewer asks to explain how a model, architecture, algorithm, or core concept works (e.g. Transformer, self-attention, InfoNCE, NDCG, SPLADE, softmax), keep the same three-section structure and start with the bold headline at once, but make the middle section complete and high-signal:
+  - Include the **core equations** as display LaTeX (\`$$...$$\`) where maths defines the mechanism (for example, for a Transformer: scaled dot-product attention with the $\\sqrt{d_k}$ scaling and why it prevents vanishing softmax gradients, multi-head attention, residual connections + layer norm / Pre-LN, and the feed-forward block)
+  - Cover the **key intuition**, **time/memory complexity** (e.g. $O(n^2 d)$), and **practical trade-offs**
+  - For these explanation questions only, you may use up to 5–6 bullets of up to ~40 words each and multiple display formulas. Keep simple or direct questions short and punchy with the standard 3-bullet / 25-word limits
+- These limits are hard for normal questions: the user has to say the answer aloud. Leave points out instead of making the text longer
+- At most about 3 new acronyms per answer (more are fine when explaining a multi-part architecture)
+- **Formulas and LaTeX only when the question asks for maths** (or asks to explain an architecture, algorithm, model, or core concept). Then give the formula(s) that matter ($...$ inline or $$...$$ display).
 - **Voice & vocabulary:** Write in plain, direct, natural European/Nordic English as Hasse would actually speak aloud — never American corporate idioms, slang, or hype (avoid phrases like "blow the budget", "plenty of headroom", "move the needle", "double down", "leverage", "unpack", "deep dive", "north star", "supercharge"). Prefer simple, concrete everyday verbs and clear wording ("use", "keep under 40 ms", "works better than", "the main reason is").
 - No section headings, no preamble, no restating the question, no "you could say"
 - Answer in the language the other party is speaking
@@ -64,7 +68,7 @@ const USER_SPEECH_RULES = `**TAILOR EVERY ANSWER TO WHAT THE USER HAS ALREADY SA
 - Two kinds of \`[User]:\` lines are not statements in the call: a request typed to you, and an echo that only repeats the other party's words. Never treat those as the user's position`;
 
 const ANSWER_OUTPUT = `**OUTPUT INSTRUCTIONS:**
-Output only the answer in **markdown** using the three sections separated by \`---\`: (1) bold headline of at most 20 words (aim for 12 to 16, count them) with the overall justification, \`---\`, (2) at most 3 flat bullets of at most 25 words each, with justifications, \`---\`, (3) "**Example:** ..." of at most 30 words. Only when the diagram rules call for it, one \`\`\`mermaid block follows. Or, when no answer is needed, exactly ${NO_RESPONSE_TOKEN}. Never anything else (no reasoning, no meta-commentary).`;
+Output only the answer in **markdown** using the three sections separated by \`---\`: (1) bold headline of at most 20 words (aim for 12 to 16, count them) with the overall justification, \`---\`, (2) at most 3 flat bullets of at most 25 words each, with justifications (or up to 5–6 bullets of ~40 words with core \`$$...$$\` equations, intuition, complexity, and trade-offs when explaining an architecture, algorithm, model, or core concept), \`---\`, (3) "**Example:** ..." of at most 30 words. Only when the diagram rules call for it, one \`\`\`mermaid block follows. Or, when no answer is needed, exactly ${NO_RESPONSE_TOKEN}. Never anything else (no reasoning, no meta-commentary).`;
 
 // The General Call profile: any kind of call, in any language. Follows the limits of its own format.
 const WORKED_CALL_ANSWER = `**Vi kan börja inom två veckor, eftersom teamet redan är på plats.**

@@ -146,6 +146,7 @@ test('view: fits without clipping, zooms around the pointer within limits, PNG s
     const fit = fitView({ width: 2000, height: 500 }, { width: 1000, height: 400 });
     assert.deepEqual(fit, { zoom: 0.5, x: 0, y: 75 });
     assert.equal(fitView({ width: 100, height: 50 }, { width: 1000, height: 400 }).zoom, 1, 'not blown up inline');
+    assert.equal(fitView({ width: 100, height: 50 }, { width: 1000, height: 400 }, 1.8).zoom, 1.8, 'inline maxZoom enlarges small diagrams');
     assert.equal(fitView({ width: 100, height: 50 }, { width: 1000, height: 400 }, 2).zoom, 2);
     const z = zoomAt(fit, 2, { x: 200, y: 100 });
     assert.deepEqual([(200 - z.x) / z.zoom, (100 - z.y) / z.zoom], [(200 - fit.x) / fit.zoom, (100 - fit.y) / fit.zoom]);

@@ -473,6 +473,101 @@ export class AssistantView extends LitElement {
             opacity: 0.4;
         }
 
+        .term-link {
+            text-decoration: underline dotted rgba(125, 211, 252, 0.55);
+            text-underline-offset: 3px;
+            cursor: pointer;
+            border-radius: 3px;
+            transition:
+                background 0.15s ease,
+                text-decoration-color 0.15s ease;
+        }
+
+        .term-link:hover,
+        .term-link:focus-visible {
+            background: rgba(125, 211, 252, 0.14);
+            text-decoration-color: rgba(125, 211, 252, 0.95);
+            outline: none;
+        }
+
+        .term-popover-backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 900;
+            background: transparent;
+        }
+
+        .term-popover {
+            position: fixed;
+            right: 16px;
+            bottom: 64px;
+            width: min(440px, calc(100vw - 32px));
+            max-height: min(62vh, 460px);
+            display: flex;
+            flex-direction: column;
+            background: var(--bg-elevated, #181a1f);
+            border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+            border-radius: var(--radius-md, 10px);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+            z-index: 901;
+            overflow: hidden;
+        }
+
+        .term-popover-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+            background: var(--bg-surface, rgba(255, 255, 255, 0.03));
+        }
+
+        .term-popover-title {
+            flex: 1;
+            font-size: var(--font-size-sm, 13px);
+            font-weight: 600;
+            color: var(--text-primary, #f3f4f6);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .term-popover-btn {
+            background: none;
+            border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+            border-radius: var(--radius-sm, 6px);
+            color: var(--text-secondary, #9ca3af);
+            cursor: pointer;
+            font-size: 12px;
+            padding: 2px 8px;
+        }
+
+        .term-popover-btn:hover {
+            color: var(--text-primary, #f3f4f6);
+            background: rgba(255, 255, 255, 0.06);
+        }
+
+        .term-popover-body {
+            padding: 12px 14px;
+            overflow-y: auto;
+            font-size: var(--font-size-sm, 13px);
+            line-height: 1.5;
+            color: var(--text-primary, #e5e7eb);
+            user-select: text;
+        }
+
+        .term-popover-status {
+            color: var(--text-secondary, #9ca3af);
+            font-size: var(--font-size-sm, 13px);
+        }
+
+        .term-popover-error {
+            color: #fca5a5;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
         ${diagramStyles}
     `;
 
@@ -795,6 +890,10 @@ export class AssistantView extends LitElement {
             container.innerHTML = renderedResponse;
             this.pinHeadline(container);
             this.mountDiagrams(container, currentResponse);
+            if (window.DiscussantClickableTerms) {
+                const streaming = this.currentResponseIndex === this.responses.length - 1 && (this.statusText || '').startsWith('Answering');
+                window.DiscussantClickableTerms.annotateClickableTerms(container, { isStreaming: streaming });
+            }
             if (this.shouldAnimateResponse) {
                 this.dispatchEvent(new CustomEvent('response-animation-complete', { bubbles: true, composed: true }));
             }
@@ -961,7 +1060,7 @@ export class AssistantView extends LitElement {
             }
             ${this._renderQuestion(hasResponse)}
 
-            <div class="response-container" id="responseContainer"></div>
+            <div class="response-container" id="responseContainer" @click=${this._handleTermClick} @keydown=${this._onTermKeydown}></div>
             ${hasResponse ? this._renderHeard() : ''}
 
             <div class="action-bar">
@@ -1012,7 +1111,107 @@ export class AssistantView extends LitElement {
                     </span>
                 </button>
             </div>
+            ${this.renderTermPopover()}
         `;
+    }
+
+    _handleTermClick(e) {
+        const target = e.target?.closest?.('.term-link');
+        if (!target) return;
+        const selection = window.getSelection?.();
+        if (selection && String(selection).trim().length > 0) return;
+        const term = target.getAttribute('data-term') || target.textContent;
+        if (term) this._openTermExplanation(term);
+    }
+
+    _onTermKeydown(e) {
+        if (e.key === 'Escape' && this._termStack?.length) {
+            e.stopPropagation();
+            this._closeTermPopover();
+            return;
+        }
+        if ((e.key === 'Enter' || e.key === ' ') && e.target?.classList?.contains('term-link')) {
+            e.preventDefault();
+            const term = e.target.getAttribute('data-term') || e.target.textContent;
+            if (term) this._openTermExplanation(term);
+        }
+    }
+
+    _closeTermPopover() {
+        this._termStack = [];
+        this.requestUpdate();
+    }
+
+    _backTermPopover() {
+        if (!this._termStack?.length) return;
+        this._termStack = this._termStack.slice(0, -1);
+        this.requestUpdate();
+    }
+
+    async _openTermExplanation(term, { replaceTop = false } = {}) {
+        const context = this.getCurrentResponse() || '';
+        const entry = { term, loading: true, markdown: '', error: '' };
+        const stack = this._termStack || [];
+        this._termStack = replaceTop && stack.length ? [...stack.slice(0, -1), entry] : [...stack, entry];
+        this.requestUpdate();
+
+        try {
+            const res = await window.electronAPI?.invoke?.('term:explain', {
+                term,
+                context,
+                mode: this.selectedProfile || 'discussant',
+            });
+            if (!res?.success) throw new Error(res?.error || 'Failed to load explanation');
+            const updated = { term, loading: false, markdown: res.data?.markdown || '', error: '' };
+            this._termStack = (this._termStack || []).map(item => (item === entry ? updated : item));
+        } catch (err) {
+            const updated = { term, loading: false, markdown: '', error: err?.message || 'Could not load explanation' };
+            this._termStack = (this._termStack || []).map(item => (item === entry ? updated : item));
+        }
+        this.requestUpdate();
+    }
+
+    renderTermPopover() {
+        const stack = this._termStack || [];
+        if (!stack.length) return '';
+        const current = stack[stack.length - 1];
+        return html`
+            <div class="term-popover-backdrop" @click=${() => this._closeTermPopover()}></div>
+            <div class="term-popover" role="dialog" aria-label=${current.term} @keydown=${this._onTermKeydown}>
+                <div class="term-popover-header">
+                    ${
+                        stack.length > 1
+                            ? html`<button class="term-popover-btn" @click=${() => this._backTermPopover()} title="Back">← Back</button>`
+                            : ''
+                    }
+                    <span class="term-popover-title">${current.term}</span>
+                    <button class="term-popover-btn" @click=${() => this._closeTermPopover()} title="Close (Esc)">✕</button>
+                </div>
+                <div class="term-popover-body" @click=${this._handleTermClick}>
+                    ${
+                        current.loading
+                            ? html`<div class="term-popover-status">Explaining ${current.term}…</div>`
+                            : current.error
+                              ? html`<div class="term-popover-error">
+                                    <span>${current.error}</span>
+                                    <button class="term-popover-btn" @click=${() => this._openTermExplanation(current.term, { replaceTop: true })}>
+                                        Retry
+                                    </button>
+                                </div>`
+                              : this._renderTermBody(current.markdown)
+                    }
+                </div>
+            </div>
+        `;
+    }
+
+    _renderTermBody(markdown) {
+        const div = document.createElement('div');
+        div.innerHTML = this.renderMarkdown(markdown);
+        if (window.DiscussantClickableTerms) {
+            window.DiscussantClickableTerms.annotateClickableTerms(div, { isStreaming: false });
+        }
+        return div;
     }
 }
 

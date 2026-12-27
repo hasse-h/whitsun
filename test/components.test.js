@@ -558,9 +558,15 @@ test('PrepMaterialsPanel flush-prep waits for pending preset apply', async () =>
     const { PrepMaterialsPanel } = await import('../src/components/views/PrepMaterialsPanel.js');
     const panel = new PrepMaterialsPanel();
     let resolveApply;
-    panel._call = () => new Promise(resolve => { resolveApply = resolve; });
+    panel._call = () =>
+        new Promise(resolve => {
+            resolveApply = resolve;
+        });
     const dispatched = [];
-    panel.dispatchEvent = e => { dispatched.push(e); return true; };
+    panel.dispatchEvent = e => {
+        dispatched.push(e);
+        return true;
+    };
 
     const selectPromise = panel._onSelectPreset({ target: { value: 'p1' } });
     const pending = [];
@@ -572,7 +578,10 @@ test('PrepMaterialsPanel flush-prep waits for pending preset apply', async () =>
     await selectPromise;
 
     assert.equal(panel._selectedPresetId, 'p1');
-    assert.equal(dispatched.some(e => e.type === 'mode-change' && e.detail.mode === 'sales'), true);
+    assert.equal(
+        dispatched.some(e => e.type === 'mode-change' && e.detail.mode === 'sales'),
+        true
+    );
 });
 
 test('PrepMaterialsPanel disabled folder row omits (0/0) and shows enable hint when expanded', async () => {
@@ -581,8 +590,6 @@ test('PrepMaterialsPanel disabled folder row omits (0/0) and shows enable hint w
     assert.match(panelSrc, /folder\.enabled \? ` \(\$\{activeFiles\.length\}\/\$\{\(folder\.files \|\| \[\]\)\.length\}\)` : ''/);
     assert.match(panelSrc, /!folder\.enabled[\s\S]*?Enable folder to see its files/);
 });
-
-
 
 test('PrepMaterialsPanel flush-prep waits for pending source changes', async () => {
     const { PrepMaterialsPanel } = await import('../src/components/views/PrepMaterialsPanel.js');
@@ -612,4 +619,13 @@ test('PrepMaterialsPanel flush-prep waits for pending source changes', async () 
     } finally {
         window.electronAPI = original;
     }
+});
+
+test('live bar mode labels match Technical Interview and General Call', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'app', 'CheatingDaddyApp.js'), 'utf8');
+    assert.ok(appSrc.includes("discussant: 'Technical Interview'"));
+    assert.ok(appSrc.includes("interview: 'Technical Interview'"));
+    assert.ok(appSrc.includes("general_call: 'General Call'"));
 });

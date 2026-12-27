@@ -2,6 +2,11 @@
 // correction for the ways it still mishears the user's name.
 
 const DEFAULT_TERMS = ['Hasse', 'Hallström', 'QuTwo', 'Synderesis', 'Zalando', 'twoday', 'Mehiläinen', 'Whitsun'];
+const ML_SEARCH_TERMS = [
+    'InfoNCE', 'NDCG', 'BM25', 'SPLADE', 'SPLARE', 'ColBERT', 'RRF', 'FAISS', 'HNSW', 'LoRA', 'QLoRA', 'RoPE',
+    'FlashAttention', 'softmax', 'Pre-LN', 'Bi-Encoder', 'Cross-Encoder', 'LambdaMART', 'GBDT', 'XGBoost', 'LightGBM',
+    'PR-AUC', 'ROC-AUC', 'MRR', 'IPS', 'TF-IDF', 'KV cache', 'vLLM', 'BERT',
+]; // prettier-ignore
 const MAX_TERMS = 100;
 const MAX_TERM_CHARS = 40;
 const MAX_NAME_WORDS = 3;
@@ -93,7 +98,7 @@ function extractSttGlossary({ myFacts = [], prepMaterials = [], extraTerms = [] 
 
     const seen = new Set();
     const glossary = [];
-    for (const raw of [...DEFAULT_TERMS, ...extraTerms, ...rankedNames(facts), ...rankedNames(prep), ...domain]) {
+    for (const raw of [...DEFAULT_TERMS, ...extraTerms, ...rankedNames(facts), ...rankedNames(prep), ...ML_SEARCH_TERMS, ...domain]) {
         const term = String(raw ?? '')
             .replace(/\s+/g, ' ')
             .trim();
@@ -123,8 +128,44 @@ function addressRules(name, { odd, words }) {
 }
 const RULES = Object.fromEntries(Object.entries(MISHEARD).map(([name, forms]) => [name, addressRules(name, forms)]));
 
-// Returns text => corrected text. Changes only what cannot be ordinary English: a misheard name used to address someone, and
-// the spelling of glossary words that have an accent or an inner capital ("hallstrom" -> "Hallström", "qutwo" -> "QuTwo").
+// Safe post-ASR normalization for ML/search/retrieval terms. Only replaces forms that are not ordinary English,
+// or ordinary words ("splayed") only in unambiguous technical contexts.
+const ASR_TERM_RULES = [
+    [/\binfo\s*(?:and|n)?\s*ce\b/gi, 'InfoNCE'],
+    [/\binfonce\b/gi, 'InfoNCE'],
+    [/\bn\s*d\s*c\s*g\b/gi, 'NDCG'],
+    [/\bnd\s*cg\b/gi, 'NDCG'],
+    [/\bb\s*m\s*25\b/gi, 'BM25'],
+    [/\b(?:coal|col)\s*bert\b/gi, 'ColBERT'],
+    [/\bsplade\b/gi, 'SPLADE'],
+    [/\bsplare\b/gi, 'SPLARE'],
+    [/\b(sparse|dense|retrieval|search|ranking|bm25|vector|index|model|neural|query|token|hybrid)\s+splayed\b/gi, '$1 SPLADE'],
+    [/\bsplayed\s+(retrieval|search|ranking|model|vectors?|index|embeddings?|representations?|expansion)\b/gi, 'SPLADE $1'],
+    [/\bfaiss\b/gi, 'FAISS'],
+    [/\bhnsw\b/gi, 'HNSW'],
+    [/\bqlora\b/gi, 'QLoRA'],
+    [/\bflash\s*attention\b/gi, 'FlashAttention'],
+    [/\bpre[- ]?ln\b/gi, 'Pre-LN'],
+    [/\bbi[- ]?encoder\b/gi, 'Bi-Encoder'],
+    [/\bcross[- ]?encoder\b/gi, 'Cross-Encoder'],
+    [/\blambda\s*mart\b/gi, 'LambdaMART'],
+    [/\bgbdt\b/gi, 'GBDT'],
+    [/\bxg\s*boost\b/gi, 'XGBoost'],
+    [/\blight\s*gbm\b/gi, 'LightGBM'],
+    [/\bpr[- ]?auc\b/gi, 'PR-AUC'],
+    [/\broc[- ]?auc\b/gi, 'ROC-AUC'],
+    [/\bkv[- ]?cache\b/gi, 'KV cache'],
+    [/\bv\s*llm\b/gi, 'vLLM'],
+];
+
+function normalizeAsrTerms(text) {
+    let out = String(text ?? '');
+    for (const [pattern, replacement] of ASR_TERM_RULES) out = out.replace(pattern, replacement);
+    return out;
+}
+
+// Returns text => corrected text. Changes only what cannot be ordinary English: a misheard name used to address someone,
+// misheard ML/search terms, and the spelling of glossary words that have an accent or an inner capital.
 function createNameCorrector(glossary) {
     const rules = glossary.flatMap(term => RULES[term] || []);
     const spelling = new Map();
@@ -136,10 +177,10 @@ function createNameCorrector(glossary) {
     }
     if (glossary.includes('QuTwo')) rules.push([/\b(?:cue|qu|queue)[ -]two\b/gi, 'QuTwo']);
     return text => {
-        let out = String(text ?? '');
+        let out = normalizeAsrTerms(text);
         for (const [pattern, replacement] of rules) out = out.replace(pattern, replacement);
         return spelling.size ? out.replace(/\p{L}[\p{L}\p{M}]*/gu, word => spelling.get(fold(word)) ?? word) : out;
     };
 }
 
-module.exports = { DEFAULT_TERMS, MAX_TERMS, extractSttGlossary, createNameCorrector };
+module.exports = { DEFAULT_TERMS, ML_SEARCH_TERMS, MAX_TERMS, extractSttGlossary, createNameCorrector, normalizeAsrTerms };
