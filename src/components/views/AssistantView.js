@@ -820,12 +820,20 @@ export class AssistantView extends LitElement {
                 .then(snap => this._applyMemory(snap && { turnCount: snap.turnCount, lastQuestion: snap.lastQuestion }))
                 .catch(() => {});
         }
+        // Escape closes the term popover wherever the focus is (a clicked term does not take focus).
+        this._onWindowTermKeydown = e => {
+            if (e.key === 'Escape' && this._termStack?.length) {
+                e.stopPropagation();
+                this._closeTermPopover();
+            }
+        };
+        window.addEventListener?.('keydown', this._onWindowTermKeydown, true);
     }
 
     disconnectedCallback() {
         super.disconnectedCallback();
 
-        (this._unsubscribers || []).forEach(off => off());
+        if (this._onWindowTermKeydown) window.removeEventListener?.('keydown', this._onWindowTermKeydown, true);
         this._unsubscribers = [];
     }
 

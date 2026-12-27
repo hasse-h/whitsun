@@ -49,7 +49,6 @@ test('F4/F8: both profiles carry the maths check, My facts and suggestion rules'
     }
 });
 
-
 test('General Call profile supports any language, matches question language, keeps Nordic English, and tailors to user speech', () => {
     const p = getSystemPrompt('general_call', '', false, '');
     assert.match(p, /same language/i);
@@ -65,4 +64,19 @@ test('Technical Interview profiles also instruct tailoring answers to what the u
         assert.match(p, /\[User\]:/);
         assert.match(p, /not repeat|already made|already said/i);
     }
+});
+
+test('Technical Interview: explanation questions get core equations, intuition, complexity and trade-offs', () => {
+    for (const profile of ['discussant', 'interview']) {
+        const p = getSystemPrompt(profile, '', false, '');
+        assert.match(p, /Exception for architecture, algorithm, model, or core concept explanations/);
+        assert.match(p, /core equations/);
+        assert.match(p, /sqrt\{d_k\}/);
+        assert.match(p, /multi-head attention/);
+        assert.match(p, /time\/memory complexity/);
+        assert.match(p, /practical trade-offs/);
+        assert.match(p, /Keep simple or direct questions short and punchy/);
+        assert.match(p, /European\/Nordic English/);
+    }
+    assert.doesNotMatch(getSystemPrompt('general_call', '', false, ''), /Exception for architecture/);
 });

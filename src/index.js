@@ -340,29 +340,13 @@ function setupGeneralIpcHandlers() {
         try {
             if (!termExplainer) {
                 const { createTermExplainer } = require('./utils/termExplainer');
-                const { createVertexClient } = require('./utils/vertexClient');
-                termExplainer = createTermExplainer({
-                    generate: async prompt => {
-                        const creds = storage.getCredentials();
-                        const prefs = storage.getPreferences();
-                        const model = prefs.cascadeModel || 'gemini-2.5-flash';
-                        const client = createVertexClient({
-                            project: creds.vertexProject,
-                            location: creds.vertexLocation || 'us-central1',
-                            apiKey: creds.apiKey,
-                            serviceAccountJson: creds.serviceAccountJson,
-                        });
-                        const res = await client.models.generateContent({
-                            model,
-                            contents: prompt,
-                        });
-                        return res.text || '';
-                    },
-                });
+                const { explainTerm } = require('./utils/gemini');
+                termExplainer = createTermExplainer({ generate: prompt => explainTerm(prompt) });
             }
-            const data = await termExplainer.explain(payload);
+            const data = await termExplainer.explain(payload || {});
             return { success: true, data };
         } catch (error) {
+            console.error('Explaining a term failed:', error.message);
             return { success: false, error: error.message || 'Failed to explain term' };
         }
     });

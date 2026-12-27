@@ -43,12 +43,16 @@ function createTermExplainer({ generate, maxCacheSize = DEFAULT_MAX_CACHE } = {}
 
     async function explain({ term, context = '', mode = 'discussant' } = {}) {
         const cleanTerm = String(term ?? '')
+            .replace(/["`]/g, '')
             .replace(/\s+/g, ' ')
             .trim();
         if (!cleanTerm) throw new Error('Term is required');
         if (cleanTerm.length > MAX_TERM_LENGTH) throw new Error(`Term exceeds ${MAX_TERM_LENGTH} characters`);
 
-        const cleanContext = String(context ?? '').slice(0, MAX_CONTEXT_LENGTH);
+        // The answer is untrusted text (it can echo speech): keep it inside its quoted block.
+        const cleanContext = String(context ?? '')
+            .replace(/"{3,}/g, "''")
+            .slice(0, MAX_CONTEXT_LENGTH);
         const key = `${normalizeTerm(cleanTerm)}::${hashContext(cleanContext)}`;
 
         if (cache.has(key)) {

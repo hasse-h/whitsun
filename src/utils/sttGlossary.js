@@ -136,7 +136,9 @@ const ASR_TERM_RULES = [
     [/\bn\s*d\s*c\s*g\b/gi, 'NDCG'],
     [/\bnd\s*cg\b/gi, 'NDCG'],
     [/\bb\s*m\s*25\b/gi, 'BM25'],
-    [/\b(?:coal|col)\s*bert\b/gi, 'ColBERT'],
+    [/\b(?:coal|col)[ -]bert\b/gi, 'ColBERT'],
+    // "Colbert" is also a surname ("Stephen Colbert"): keep it when a capitalised first name comes before it.
+    [/\bcolbert\b/gi, (match, offset, text) => (/\p{Lu}\p{Ll}+\s+$/u.test(text.slice(0, offset)) && /^C/.test(match) ? match : 'ColBERT')],
     [/\bsplade\b/gi, 'SPLADE'],
     [/\bsplare\b/gi, 'SPLARE'],
     [/\b(sparse|dense|retrieval|search|ranking|bm25|vector|index|model|neural|query|token|hybrid)\s+splayed\b/gi, '$1 SPLADE'],

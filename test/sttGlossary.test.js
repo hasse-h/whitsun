@@ -138,3 +138,10 @@ test('normalizeAsrTerms fixes ML/search mishearings and leaves normal English un
     const normal = 'The cat splayed its paws on the mat. We have info and coffee, and the coal mine is closed.';
     assert.equal(normalizeAsrTerms(normal), normal);
 });
+
+test('normalizeAsrTerms keeps the surname Colbert and fixes colbert the model', () => {
+    const { normalizeAsrTerms } = require('../src/utils/sttGlossary');
+    assert.equal(normalizeAsrTerms('Stephen Colbert hosted it.'), 'Stephen Colbert hosted it.');
+    assert.equal(normalizeAsrTerms('How does colbert work?'), 'How does ColBERT work?');
+    assert.equal(normalizeAsrTerms('Compare col bert and Colbert retrieval.'), 'Compare ColBERT and ColBERT retrieval.');
+});
