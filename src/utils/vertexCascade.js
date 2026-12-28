@@ -118,7 +118,7 @@ const MATHS_TERMS = [
     'confidence intervals?|p-values?|sample sizes?|statistical(ly)? (power|significan\\w*)',
     'propensit\\w*|(sn)?ips|doubly robust|importance sampling|off-policy|counterfactual|(under|over|re)-?weight\\w*',
     'eigen\\w*|matri(x|ces)|dot product|cosine|softmax|sigmoid|loss functions?|n?dcg|mrr',
-    'transformers?|(?:self[- ]|cross[- ]|multi[- ]head )?attentions?|infonce|contrastive loss|cross[- ]entropy|(?:layer|rms)[- ]?norm|rotary (?:position|positional) embeddings?|positional encod\\w*|flash[- ]?attention|mixture of experts',
+    'transformers?|(?:self[- ]|cross[- ]|multi[- ]head |scaled dot[- ]product |causal )attention|attention (?:mechanisms?|heads?|layers?|weights?|scores?|is all you need)|infonce|contrastive loss|cross[- ]entropy|(?:layer|rms)[- ]?norm|rotary (?:position|positional) embeddings?|positional encod\\w*|flash[- ]?attention|mixture of experts',
     'margins?|expected (value|profit|revenue|cost|loss|return)s?',
 ];
 const MATHS = new RegExp(`\\b(${MATHS_TERMS.join('|')})\\b|\\d\\s*[*×^=+]\\s*\\d`, 'i');

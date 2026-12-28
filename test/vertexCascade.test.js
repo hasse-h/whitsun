@@ -915,8 +915,31 @@ test('buildCascadeRequest includes [User] utterances and language-matching remin
 
 test('M9: equation-heavy architecture and explanation questions trigger maths routing', () => {
     const { isMathsQuestion, thinkingLevelFor } = require('../src/utils/vertexCascade');
-    for (const q of ['How does a Transformer work?', 'Explain self-attention.', 'Explain InfoNCE.', 'Explain NDCG.']) {
+    for (const q of [
+        'How does a Transformer work?',
+        'Explain self-attention.',
+        'Explain cross-attention.',
+        'Explain multi-head attention.',
+        'How does the attention mechanism work?',
+        'How do attention heads and attention layers work?',
+        'How are attention weights and attention scores computed?',
+        'What is Attention Is All You Need?',
+        'Explain scaled dot-product attention.',
+        'Explain causal attention.',
+        'How does flash attention work?',
+        'Explain InfoNCE.',
+        'Explain NDCG.',
+    ]) {
         assert.equal(isMathsQuestion(q), true, q);
         assert.equal(thinkingLevelFor(q, 'gemini-2.5-flash', 'MINIMAL'), 'MEDIUM', q);
+    }
+    for (const q of [
+        'Pay attention to the customer',
+        'Thank you for your attention',
+        'Tell me about a time you showed attention to detail',
+        'What is the norm in your team?',
+    ]) {
+        assert.equal(isMathsQuestion(q), false, q);
+        assert.equal(thinkingLevelFor(q, 'gemini-2.5-flash', 'MINIMAL'), 'MINIMAL', q);
     }
 });
