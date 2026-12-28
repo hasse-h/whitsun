@@ -134,14 +134,23 @@ test('normalizeAsrTerms fixes ML/search mishearings and leaves normal English un
         'Use Pre-LN, Bi-Encoder, Cross-Encoder, and KV cache on vLLM.'
     );
 
-    // Negative cases: ordinary English must not be corrupted
-    const normal = 'The cat splayed its paws on the mat. We have info and coffee, and the coal mine is closed.';
+    // Negative cases: ordinary English and French must not be corrupted
+    const normal =
+        "The cat splayed its paws on the mat. We have info and coffee, and the coal mine is closed. J'ai eu l'info ce matin. info and CE certification.";
     assert.equal(normalizeAsrTerms(normal), normal);
 });
 
-test('normalizeAsrTerms keeps the surname Colbert and fixes colbert the model', () => {
-    const { normalizeAsrTerms } = require('../src/utils/sttGlossary');
+test('normalizeAsrTerms and createNameCorrector keep the surname Colbert and fix ColBERT in technical context', () => {
+    const { normalizeAsrTerms, createNameCorrector, extractSttGlossary } = require('../src/utils/sttGlossary');
     assert.equal(normalizeAsrTerms('Stephen Colbert hosted it.'), 'Stephen Colbert hosted it.');
+    assert.equal(normalizeAsrTerms('Mr. Colbert said so.'), 'Mr. Colbert said so.');
+    assert.equal(normalizeAsrTerms('Does Colbert scale?'), 'Does ColBERT scale?');
     assert.equal(normalizeAsrTerms('How does colbert work?'), 'How does ColBERT work?');
     assert.equal(normalizeAsrTerms('Compare col bert and Colbert retrieval.'), 'Compare ColBERT and ColBERT retrieval.');
+
+    const correct = createNameCorrector(extractSttGlossary());
+    assert.equal(correct('Stephen Colbert hosted it.'), 'Stephen Colbert hosted it.');
+    assert.equal(correct('Mr. Colbert said so.'), 'Mr. Colbert said so.');
+    assert.equal(correct('Does Colbert scale?'), 'Does ColBERT scale?');
+    assert.equal(correct("J'ai eu l'info ce matin."), "J'ai eu l'info ce matin.");
 });

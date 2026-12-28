@@ -341,7 +341,9 @@ function setupGeneralIpcHandlers() {
             if (!termExplainer) {
                 const { createTermExplainer } = require('./utils/termExplainer');
                 const { explainTerm } = require('./utils/gemini');
-                termExplainer = createTermExplainer({ generate: prompt => explainTerm(prompt) });
+                termExplainer = createTermExplainer({
+                    generate: (prompt, systemInstruction) => explainTerm(prompt, systemInstruction),
+                });
             }
             const data = await termExplainer.explain(payload || {});
             return { success: true, data };

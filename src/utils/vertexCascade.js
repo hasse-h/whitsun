@@ -118,6 +118,7 @@ const MATHS_TERMS = [
     'confidence intervals?|p-values?|sample sizes?|statistical(ly)? (power|significan\\w*)',
     'propensit\\w*|(sn)?ips|doubly robust|importance sampling|off-policy|counterfactual|(under|over|re)-?weight\\w*',
     'eigen\\w*|matri(x|ces)|dot product|cosine|softmax|sigmoid|loss functions?|n?dcg|mrr',
+    'transformers?|(?:self[- ]|cross[- ]|multi[- ]head )?attentions?|infonce|contrastive loss|cross[- ]entropy|(?:layer|rms)[- ]?norm|rotary (?:position|positional) embeddings?|positional encod\\w*|flash[- ]?attention|mixture of experts',
     'margins?|expected (value|profit|revenue|cost|loss|return)s?',
 ];
 const MATHS = new RegExp(`\\b(${MATHS_TERMS.join('|')})\\b|\\d\\s*[*×^=+]\\s*\\d`, 'i');
@@ -507,7 +508,15 @@ function createCascade(deps) {
         const quietTimer = doubtful ? setTimeout(() => goQuiet(run), deps.quietMs ?? QUIET_MS) : null;
         quietTimer?.unref?.();
         try {
-            const { cascadeModel, thinkingLevel, profile, language, hedgeMs = HEDGE_MS, heavyHedgeMs = HEAVY_HEDGE_MS, mathsTargetMs = 0 } = deps.getSettings();
+            const {
+                cascadeModel,
+                thinkingLevel,
+                profile,
+                language,
+                hedgeMs = HEDGE_MS,
+                heavyHedgeMs = HEAVY_HEDGE_MS,
+                mathsTargetMs = 0,
+            } = deps.getSettings();
             const transcript = deps.memory.buildTranscriptWindow ? deps.memory.buildTranscriptWindow() : deps.memory.buildTranscript();
             const systemPrompt = deps.getSystemPrompt();
             showProgress();

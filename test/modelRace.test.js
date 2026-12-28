@@ -199,8 +199,7 @@ test('heavy questions: maths, proofs, several parts and long ones; not everyday 
         `Tell me ${'more '.repeat(30)}about it`,
     ])
         assert.ok(isHeavyQuestion(q), q);
-    for (const q of ['What is a transformer?', 'Great. Tell me about your current role.', 'Why did you leave?', ''])
-        assert.ok(!isHeavyQuestion(q), q);
+    for (const q of ['What is your pricing?', 'Great. Tell me about your current role.', 'Why did you leave?', '']) assert.ok(!isHeavyQuestion(q), q);
 });
 
 test('the backup gets the least thinking it accepts, also for maths; the chosen model still thinks', () => {
@@ -283,7 +282,7 @@ test('cascade: the backup starts earlier for a heavy question; 0 still turns it 
     }
     const f = hedgedCascade({ hedgeMs: 500, heavyHedgeMs: 10 }, respond);
     await f.c.answer('Derive the variance of the IPS estimator.');
-    await f.c.answer('What is a transformer?');
+    await f.c.answer('What is your pricing?');
     assert.deepEqual(f.requests, ['gemini-helium', FAST[0], 'gemini-helium']);
     assert.deepEqual(f.events.map(e => [e.model, e.hedgeWon]), [[FAST[0], true], ['gemini-helium', false]]); // prettier-ignore
     assert.deepEqual(f.events[0].attempts.map(a => [a.model, a.hedge]), [['gemini-helium', false], [FAST[0], true]]); // prettier-ignore
@@ -301,7 +300,7 @@ test('cascade: a backup that is not available is asked once per session, and the
         yield part(`From ${model}`);
     });
     await f.c.answer('What is a transformer?');
-    await f.c.answer('What is attention?');
+    await f.c.answer('What is your pricing?');
     assert.deepEqual(f.requests, ['gemini-helium', FAST[0], FAST[1], 'gemini-helium', FAST[1]]);
     assert.match(f.events[0].attempts[1].error, /404/);
 });

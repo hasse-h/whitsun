@@ -828,12 +828,17 @@ export class AssistantView extends LitElement {
             }
         };
         window.addEventListener?.('keydown', this._onWindowTermKeydown, true);
+        this._onWindowTermPointerUp = () => {
+            this._pendingTermClick = null;
+        };
+        window.addEventListener?.('pointerup', this._onWindowTermPointerUp);
     }
 
     disconnectedCallback() {
         super.disconnectedCallback();
 
         if (this._onWindowTermKeydown) window.removeEventListener?.('keydown', this._onWindowTermKeydown, true);
+        if (this._onWindowTermPointerUp) window.removeEventListener?.('pointerup', this._onWindowTermPointerUp);
         (this._unsubscribers || []).forEach(off => off());
         this._unsubscribers = [];
     }
@@ -879,7 +884,12 @@ export class AssistantView extends LitElement {
 
     updated(changedProperties) {
         super.updated(changedProperties);
-        if (changedProperties.has('responses') || changedProperties.has('currentResponseIndex')) {
+        const leftAnswering =
+            changedProperties.has('statusText') &&
+            String(changedProperties.get('statusText') || '').startsWith('Answering') &&
+            !(this.statusText || '').startsWith('Answering') &&
+            this.responses.length > 0;
+        if (changedProperties.has('responses') || changedProperties.has('currentResponseIndex') || leftAnswering) {
             this.updateResponseContent();
             // Every answer starts at its headline and stays where the reader is; streaming never scrolls it away.
             if (changedProperties.has('currentResponseIndex')) this.scrollToTop();
@@ -894,6 +904,17 @@ export class AssistantView extends LitElement {
     updateResponseContent() {
         const container = this.shadowRoot.querySelector('#responseContainer');
         if (container) {
+            const activeEl = this.shadowRoot.activeElement;
+            let focusedTerm = null;
+            let focusedIndex = 0;
+            if (activeEl && container.contains(activeEl) && activeEl.classList?.contains('term-link')) {
+                focusedTerm = activeEl.getAttribute('data-term') || activeEl.textContent;
+                const same = [...container.querySelectorAll('.term-link')].filter(
+                    el => (el.getAttribute('data-term') || el.textContent) === focusedTerm
+                );
+                focusedIndex = Math.max(0, same.indexOf(activeEl));
+            }
+
             const currentResponse = this.getCurrentResponse();
             const renderedResponse = this.renderMarkdown(this.limitHeadline(currentResponse));
             container.innerHTML = renderedResponse;
@@ -901,7 +922,13 @@ export class AssistantView extends LitElement {
             this.mountDiagrams(container, currentResponse);
             if (window.DiscussantClickableTerms) {
                 const streaming = this.currentResponseIndex === this.responses.length - 1 && (this.statusText || '').startsWith('Answering');
-                window.DiscussantClickableTerms.annotateClickableTerms(container, { isStreaming: streaming });
+                window.DiscussantClickableTerms.annotateClickableTerms(container, { isStreaming: streaming, skipHeadline: true });
+            }
+            if (focusedTerm) {
+                const same = [...container.querySelectorAll('.term-link')].filter(
+                    el => (el.getAttribute('data-term') || el.textContent) === focusedTerm
+                );
+                same[focusedIndex]?.focus({ preventScroll: true });
             }
             if (this.shouldAnimateResponse) {
                 this.dispatchEvent(new CustomEvent('response-animation-complete', { bubbles: true, composed: true }));
@@ -1069,7 +1096,15 @@ export class AssistantView extends LitElement {
             }
             ${this._renderQuestion(hasResponse)}
 
-            <div class="response-container" id="responseContainer" @click=${this._handleTermClick} @keydown=${this._onTermKeydown}></div>
+            <div
+                class="response-container"
+                id="responseContainer"
+                @pointerdown=${this._handleTermPointerDown}
+                @pointerup=${this._handleTermPointerUp}
+                @pointercancel=${this._handleTermPointerCancel}
+                @click=${this._handleTermClick}
+                @keydown=${this._onTermKeydown}
+            ></div>
             ${hasResponse ? this._renderHeard() : ''}
 
             <div class="action-bar">
@@ -1124,7 +1159,47 @@ export class AssistantView extends LitElement {
         `;
     }
 
+    _handleTermPointerDown(e) {
+        this._suppressTermClickUntil = 0;
+        if (e.button !== 0) return;
+        const target = e.target?.closest?.('.term-link');
+        if (!target) {
+            this._pendingTermClick = null;
+            return;
+        }
+        const term = target.getAttribute('data-term') || target.textContent;
+        if (term) {
+            this._pendingTermClick = { term, x: e.clientX, y: e.clientY };
+        }
+    }
+
+    _handleTermPointerCancel() {
+        this._pendingTermClick = null;
+    }
+
+    _handleTermPointerUp(e) {
+        const pending = this._pendingTermClick;
+        this._pendingTermClick = null;
+        if (!pending) return;
+        if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) >= 6) {
+            this._suppressTermClickUntil = Date.now() + 400;
+            return;
+        }
+        const selection = window.getSelection?.();
+        if (selection && String(selection).trim().length > 0) {
+            this._suppressTermClickUntil = Date.now() + 400;
+            return;
+        }
+        this._suppressTermClickUntil = Date.now() + 400;
+        this._openTermExplanation(pending.term);
+    }
+
     _handleTermClick(e) {
+        if (this._suppressTermClickUntil && Date.now() < this._suppressTermClickUntil) {
+            this._suppressTermClickUntil = 0;
+            return;
+        }
+        this._suppressTermClickUntil = 0;
         const target = e.target?.closest?.('.term-link');
         if (!target) return;
         const selection = window.getSelection?.();
@@ -1157,10 +1232,11 @@ export class AssistantView extends LitElement {
         this.requestUpdate();
     }
 
-    async _openTermExplanation(term, { replaceTop = false } = {}) {
-        const context = this.getCurrentResponse() || '';
-        const entry = { term, loading: true, markdown: '', error: '' };
+    async _openTermExplanation(term, { replaceTop = false, context: explicitContext } = {}) {
         const stack = this._termStack || [];
+        const context =
+            explicitContext !== undefined ? explicitContext : stack.length ? stack[stack.length - 1].context : this.getCurrentResponse() || '';
+        const entry = { term, context, loading: true, markdown: '', bodyEl: null, error: '' };
         this._termStack = replaceTop && stack.length ? [...stack.slice(0, -1), entry] : [...stack, entry];
         this.requestUpdate();
 
@@ -1171,10 +1247,12 @@ export class AssistantView extends LitElement {
                 mode: this.selectedProfile || 'discussant',
             });
             if (!res?.success) throw new Error(res?.error || 'Failed to load explanation');
-            const updated = { term, loading: false, markdown: res.data?.markdown || '', error: '' };
+            const markdown = res.data?.markdown || '';
+            const bodyEl = this._renderTermBody(markdown);
+            const updated = { term, context, loading: false, markdown, bodyEl, error: '' };
             this._termStack = (this._termStack || []).map(item => (item === entry ? updated : item));
         } catch (err) {
-            const updated = { term, loading: false, markdown: '', error: err?.message || 'Could not load explanation' };
+            const updated = { term, context, loading: false, markdown: '', bodyEl: null, error: err?.message || 'Could not load explanation' };
             this._termStack = (this._termStack || []).map(item => (item === entry ? updated : item));
         }
         this.requestUpdate();
@@ -1185,7 +1263,12 @@ export class AssistantView extends LitElement {
         if (!stack.length) return '';
         const current = stack[stack.length - 1];
         return html`
-            <div class="term-popover-backdrop" @click=${() => this._closeTermPopover()}></div>
+            <div
+                class="term-popover-backdrop"
+                @click=${e => {
+                    if (e.detail <= 1) this._closeTermPopover();
+                }}
+            ></div>
             <div class="term-popover" role="dialog" aria-label=${current.term} @keydown=${this._onTermKeydown}>
                 <div class="term-popover-header">
                     ${
@@ -1203,11 +1286,14 @@ export class AssistantView extends LitElement {
                             : current.error
                               ? html`<div class="term-popover-error">
                                     <span>${current.error}</span>
-                                    <button class="term-popover-btn" @click=${() => this._openTermExplanation(current.term, { replaceTop: true })}>
+                                    <button
+                                        class="term-popover-btn"
+                                        @click=${() => this._openTermExplanation(current.term, { replaceTop: true, context: current.context })}
+                                    >
                                         Retry
                                     </button>
                                 </div>`
-                              : this._renderTermBody(current.markdown)
+                              : current.bodyEl || ''
                     }
                 </div>
             </div>
@@ -1218,7 +1304,7 @@ export class AssistantView extends LitElement {
         const div = document.createElement('div');
         div.innerHTML = this.renderMarkdown(markdown);
         if (window.DiscussantClickableTerms) {
-            window.DiscussantClickableTerms.annotateClickableTerms(div, { isStreaming: false });
+            window.DiscussantClickableTerms.annotateClickableTerms(div, { isStreaming: false, skipHeadline: false });
         }
         return div;
     }

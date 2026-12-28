@@ -1705,15 +1705,40 @@ async function sendImageToVertex(base64Data, prompt) {
 }
 
 // Explains one key term the user clicked in an answer, in the context of that answer.
-async function explainTerm(prompt) {
+const EXPLAIN_TIMEOUT_MS = 24_000;
+
+async function explainTerm(prompt, systemInstruction, { timeoutMs = EXPLAIN_TIMEOUT_MS, client: clientOverride } = {}) {
     const settings = getVertexSettings();
-    const client = answerClient || createVertexGenAIClient(settings);
-    const response = await client.models.generateContent({
-        model: settings.cascadeModel,
-        contents: [{ role: 'user', parts: [{ text: String(prompt ?? '') }] }],
-        config: { thinkingConfig: { thinkingLevel: resolveThinkingLevel(settings.cascadeModel, settings.thinkingLevel) } },
-    });
-    return response.text || '';
+    const client = clientOverride || answerClient || createVertexGenAIClient(settings);
+    const models = [settings.cascadeModel];
+    if (settings.cascadeModel !== 'gemini-2.5-flash') models.push('gemini-2.5-flash');
+
+    const deadline = Date.now() + timeoutMs;
+    let lastErr;
+    for (let i = 0; i < models.length; i++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        const attemptMs = i === 0 && models.length > 1 ? Math.ceil(remaining * 0.55) : remaining;
+        try {
+            const config = {
+                thinkingConfig: { thinkingLevel: resolveThinkingLevel(models[i], settings.thinkingLevel) },
+                abortSignal: AbortSignal.timeout(attemptMs),
+            };
+            if (systemInstruction) config.systemInstruction = String(systemInstruction);
+            const response = await client.models.generateContent({
+                model: models[i],
+                contents: [{ role: 'user', parts: [{ text: String(prompt ?? '') }] }],
+                config,
+            });
+            return response.text || '';
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+    if (lastErr?.name === 'TimeoutError' || lastErr?.name === 'AbortError') {
+        throw new Error('Term explanation timed out. Please try again.');
+    }
+    throw new Error(classify(lastErr, settings).message);
 }
 
 function setupGeminiIpcHandlers(geminiSessionRef) {

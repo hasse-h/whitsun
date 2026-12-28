@@ -430,7 +430,10 @@ test('silence: [NO_RESPONSE] is neither shown, remembered nor saved as an answer
     const c = createCascade({ ...deps, send: gate, flushResponse: () => gate.flush() });
     const r = await c.answer('Where do you live?', {});
     assert.equal(r.success, true);
-    assert.deepEqual(gated.filter(([ch]) => ch.endsWith('response')), []);
+    assert.deepEqual(
+        gated.filter(([ch]) => ch.endsWith('response')),
+        []
+    );
     assert.deepEqual(saved, [['Where do you live?', '']]);
     assert.equal(memory.qa.length, 0);
 });
@@ -517,11 +520,16 @@ test('F3: a check-in starts no request and leaves the streaming answer alone', a
     assert.equal((await first).text, 'A1 A2 A3');
     assert.equal(f.requests.length, 1);
     assert.deepEqual(f.interrupted, []);
-    assert.deepEqual(f.saved, [['Can you hear both of us okay?', ''], ['Why Redis?', 'A1 A2 A3']]);
+    assert.deepEqual(f.saved, [
+        ['Can you hear both of us okay?', ''],
+        ['Why Redis?', 'A1 A2 A3'],
+    ]);
 });
 
 test('F3: a remark the model stays silent on never cancels or hides the streaming answer', async () => {
-    const f = concurrentDeps(req => (promptOf(req).includes('first?</latest') ? [part('A1 '), part('A2 '), part('A3 '), part('A4')] : [part('[NO_'), part('RESPONSE]')]));
+    const f = concurrentDeps(req =>
+        promptOf(req).includes('first?</latest') ? [part('A1 '), part('A2 '), part('A3 '), part('A4')] : [part('[NO_'), part('RESPONSE]')]
+    );
     const c = createCascade(f.deps);
     const first = c.answer('first?');
     await sleep(8);
@@ -533,7 +541,11 @@ test('F3: a remark the model stays silent on never cancels or hides the streamin
 });
 
 test('F3: the old answer streams on until the new one has text, then is kept as interrupted', async () => {
-    const f = concurrentDeps(req => (promptOf(req).includes('first?</latest') ? 'abcdefgh'.split('').map(x => part(`${x}${x} `)) : [part('thinking', true), part('thinking', true), part('B')]));
+    const f = concurrentDeps(req =>
+        promptOf(req).includes('first?</latest')
+            ? 'abcdefgh'.split('').map(x => part(`${x}${x} `))
+            : [part('thinking', true), part('thinking', true), part('B')]
+    );
     const c = createCascade(f.deps);
     const first = c.answer('first?');
     await sleep(8);
@@ -547,13 +559,20 @@ test('F3: the old answer streams on until the new one has text, then is kept as 
 });
 
 test('F3: closing the session keeps the partial answer, and the question of an answer that never started', async () => {
-    const f = concurrentDeps(req => (promptOf(req).includes('first?</latest') ? [part('Half an answer '), part('x'), part('y')] : [part('t', true), part('t', true), part('t', true)]));
+    const f = concurrentDeps(req =>
+        promptOf(req).includes('first?</latest')
+            ? [part('Half an answer '), part('x'), part('y')]
+            : [part('t', true), part('t', true), part('t', true)]
+    );
     const c = createCascade(f.deps);
     c.answer('first?');
     await sleep(8);
     c.answer('second?');
     c.stop();
-    assert.deepEqual(f.interrupted, [['first?', 'Half an answer'], ['second?', '']]);
+    assert.deepEqual(f.interrupted, [
+        ['first?', 'Half an answer'],
+        ['second?', ''],
+    ]);
     await sleep(40);
     assert.equal(f.interrupted.length, 2, 'recorded once');
     assert.deepEqual(f.saved, []);
@@ -577,7 +596,13 @@ test('F4: maths questions are recognised without catching everyday words', () =>
         'What is 0.2 * 50?',
     ])
         assert.ok(isMathsQuestion(t), t);
-    for (const t of ['How do you handle product variants?', 'Did you do a proof of concept?', 'Tell me about your team.', 'What are the tips for onboarding?', 'It is an integral part of the team, right?'])
+    for (const t of [
+        'How do you handle product variants?',
+        'Did you do a proof of concept?',
+        'Tell me about your team.',
+        'What are the tips for onboarding?',
+        'It is an integral part of the team, right?',
+    ])
         assert.ok(!isMathsQuestion(t), t);
 });
 
@@ -590,7 +615,10 @@ test('F4: maths raises thinking to MEDIUM, never lowers a higher choice, and ask
     const r = buildCascadeRequest({ model: 'gemini-helium', thinkingLevel: 'MINIMAL', systemPrompt: 's', transcript: '', question: maths });
     assert.equal(r.config.thinkingConfig.thinkingLevel, 'MEDIUM');
     assert.match(promptOf(r), /check each formula/);
-    assert.doesNotMatch(promptOf(buildCascadeRequest({ model: 'm', systemPrompt: 's', transcript: '', question: 'Why Redis?' })), /check each formula/);
+    assert.doesNotMatch(
+        promptOf(buildCascadeRequest({ model: 'm', systemPrompt: 's', transcript: '', question: 'Why Redis?' })),
+        /check each formula/
+    );
 });
 
 test('F6: longer turns without a question go to the model, which is told it may stay silent', async () => {
@@ -665,11 +693,19 @@ test('F3: at most three requests run side by side; a waiting remark gives way be
     c.answer('second?');
     c.answer('third?');
     await sleep(2);
-    const aborted = () => f.requests.filter(r => r.config.abortSignal.aborted).map(r => /<latest_utterance>(.*)<\/latest_utterance>/.exec(promptOf(r))[1]);
+    const aborted = () =>
+        f.requests.filter(r => r.config.abortSignal.aborted).map(r => /<latest_utterance>(.*)<\/latest_utterance>/.exec(promptOf(r))[1]);
     assert.deepEqual(aborted(), ['some long remark that may need no answer']);
     c.answer('fourth?');
     assert.deepEqual(aborted(), ['first?', 'some long remark that may need no answer']);
-    assert.deepEqual(f.interrupted, [['some long remark that may need no answer', ''], ['first?', '']], 'both stay in the history');
+    assert.deepEqual(
+        f.interrupted,
+        [
+            ['some long remark that may need no answer', ''],
+            ['first?', ''],
+        ],
+        'both stay in the history'
+    );
     c.stop();
 });
 
@@ -708,13 +744,21 @@ test('F7: a held turn survives a session change and is joined with the rest', t 
 });
 
 test('F3 with chat: chat waits for spoken answers, and each card is announced with the question it answers', async () => {
-    const f = concurrentDeps(req => (/typed in the meeting chat/.test(promptOf(req)) ? [part('C')] : promptOf(req).includes('first?</latest') ? [part('t', true), part('A')] : [part('[NO_RESPONSE]')]));
+    const f = concurrentDeps(req =>
+        /typed in the meeting chat/.test(promptOf(req))
+            ? [part('C')]
+            : promptOf(req).includes('first?</latest')
+              ? [part('t', true), part('A')]
+              : [part('[NO_RESPONSE]')]
+    );
     const c = createCascade(f.deps);
     const first = c.answer('first?');
     const chat = c.answer('What is the SLA?', { source: 'chat', sender: 'Bob' });
     const remark = c.answer('a remark nobody needs to answer', { decide: true });
     await Promise.all([first, chat, remark]);
-    const cards = f.sent.filter(([ch]) => ch === 'question-meta' || ch === 'new-response').map(([, d]) => (typeof d === 'string' ? d : `${d.source}:${d.question}`));
+    const cards = f.sent
+        .filter(([ch]) => ch === 'question-meta' || ch === 'new-response')
+        .map(([, d]) => (typeof d === 'string' ? d : `${d.source}:${d.question}`));
     assert.deepEqual(cards, ['audio:first?', 'A', 'chat:What is the SLA?', 'C']);
 });
 
@@ -764,7 +808,10 @@ test('chat race: spoken questions go before waiting chat messages, together and 
     await f.finish('spoken B?');
     assert.equal(f.asked.at(-1), 'chat 2?');
     await f.finish('chat 2?');
-    assert.deepEqual(f.saved.map(([q]) => q), ['chat 1?', 'spoken A?', 'spoken B?', 'chat 2?']);
+    assert.deepEqual(
+        f.saved.map(([q]) => q),
+        ['chat 1?', 'spoken A?', 'spoken B?', 'chat 2?']
+    );
 });
 
 test('chat race: a stream that hangs is given up, so it cannot block spoken questions for good', async () => {
@@ -835,7 +882,6 @@ test('a failure outside the model call is shown and logged, and the queue goes o
     f.cascade.stop();
 });
 
-
 test('buildCascadeRequest includes [User] utterances and language-matching reminder for general_call and auto language', () => {
     const reqSpoken = buildCascadeRequest({
         model: 'gemini-helium',
@@ -865,4 +911,12 @@ test('buildCascadeRequest includes [User] utterances and language-matching remin
     const textChat = reqChat.contents[0].parts[0].text;
     assert.match(textChat, /<chat_message>Voitteko lähettää tarjouksen huomenna\?<\/chat_message>/);
     assert.match(textChat, /same language/i);
+});
+
+test('M9: equation-heavy architecture and explanation questions trigger maths routing', () => {
+    const { isMathsQuestion, thinkingLevelFor } = require('../src/utils/vertexCascade');
+    for (const q of ['How does a Transformer work?', 'Explain self-attention.', 'Explain InfoNCE.', 'Explain NDCG.']) {
+        assert.equal(isMathsQuestion(q), true, q);
+        assert.equal(thinkingLevelFor(q, 'gemini-2.5-flash', 'MINIMAL'), 'MEDIUM', q);
+    }
 });
