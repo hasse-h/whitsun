@@ -50,7 +50,8 @@ export const diagramStyles = css`
         position: relative;
         height: 480px;
         max-height: 82vh;
-        overflow: hidden;
+        overflow-x: auto;
+        overflow-y: hidden;
         cursor: grab;
         touch-action: none;
         user-select: none;
@@ -156,7 +157,7 @@ function parseSvg(svgText) {
 }
 
 // Zoom by buttons and mouse wheel, pan by dragging. The SVG is resized rather than scaled, so it stays sharp.
-function createViewport({ svg, size }, { fitHeight = false, maxZoom = 1 } = {}) {
+function createViewport({ svg, size }, { fitHeight = false, maxZoom = 1, minZoom = 0.2 } = {}) {
     const box = element('div', 'diagram-viewport');
     box.appendChild(svg);
     let view = null;
@@ -174,11 +175,12 @@ function createViewport({ svg, size }, { fitHeight = false, maxZoom = 1 } = {}) 
         touched = false;
         if (!box.clientWidth) return;
         if (fitHeight) {
-            // As tall as the diagram needs at this width so it is never shrunk to fit a height cap; let #responseContainer scroll.
-            const natural = size.height * Math.min(maxZoom, box.clientWidth / size.width);
-            box.style.height = `${Math.round(Math.max(natural + 16, 120))}px`;
+            // As tall as the diagram needs at this width (and at least minZoom so labels stay readable); let #responseContainer scroll.
+            const zoom = Math.max(minZoom, Math.min(maxZoom, box.clientWidth / size.width));
+            const natural = size.height * zoom;
+            box.style.height = `${Math.round(Math.max(natural + 24, 120))}px`;
         }
-        apply(lib().fitView(size, { width: box.clientWidth, height: box.clientHeight }, maxZoom));
+        apply(lib().fitView(size, { width: box.clientWidth, height: box.clientHeight }, maxZoom, minZoom));
     };
     const zoom = (factor, point = { x: box.clientWidth / 2, y: box.clientHeight / 2 }) => {
         if (!view) return;
@@ -301,7 +303,7 @@ function openFullSize(drawing, source, root) {
 
 function showDiagram(host, { svg: svgText, source }, root) {
     const drawing = parseSvg(svgText);
-    const viewport = createViewport(drawing, { fitHeight: true, maxZoom: 1.8 });
+    const viewport = createViewport(drawing, { fitHeight: true, maxZoom: 1.8, minZoom: 0.72 });
     const toolbar = element('div', 'diagram-toolbar');
     toolbar.append(
         ...zoomButtons(viewport),

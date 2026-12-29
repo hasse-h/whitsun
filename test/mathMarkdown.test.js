@@ -77,3 +77,9 @@ test('currency is left alone; display math renders', () => {
     assert.equal(blocks.length, 0);
     assert.equal(prepareMath('$$a^2+b^2$$ and \\(c\\) and \\[d\\]', katex).blocks.length, 3);
 });
+
+test('single-number inline math ($1$, $0$) renders while currency ($5 and $10) stays literal', () => {
+    const html = render('As $p_t$ approaches $1$, the factor goes to $0$; it costs $5 and $10.');
+    assert.equal((html.match(/class="katex"/g) || []).length, 3);
+    assert.ok(html.includes('$5 and $10.'));
+});
