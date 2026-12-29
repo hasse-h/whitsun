@@ -169,6 +169,7 @@ function createChatWatcher({
     let run = null; // AbortController of the current start(); a scan that outlives its run is ignored
     const dedup = createDeduplicator();
     const seededWindows = new Set();
+    let ocrPending = new Map();
     const diagnostics = createDiagnosticLimiter(onDiagnostic, { repeatMs: diagnosticRepeatMs, now });
 
     const executeRead = readOnce || ((signal, source) => defaultRunReader({ ...resolveReader(), source, signal }));
@@ -239,6 +240,10 @@ function createChatWatcher({
         const groups = groupByWindow(payload);
         let count = 0;
         const fresh = [];
+        const nextOcrPending = new Map();
+        const msgKey = (winKey, m) =>
+            `${winKey}|${String(m.sender || '').toLowerCase()}|${String(m.text || '').toLowerCase()}|${String(m.time || '').toLowerCase()}`;
+
         for (const [key, { readable, messages }] of groups) {
             count += messages.length;
             if (!readable && !messages.length) continue;
@@ -248,11 +253,32 @@ function createChatWatcher({
                 dedup.seed(messages, now());
                 continue;
             }
-            const candidates = dedup.filterNew(messages, { selfNames, now: now() });
+            const stable = [];
+            const mustBeRecentMap = new Map();
+            for (const m of messages) {
+                if (m.source === 'ocr') {
+                    const mk = msgKey(key, m);
+                    if (ocrPending.has(mk)) {
+                        stable.push(m);
+                        mustBeRecentMap.set(m, ocrPending.get(mk).mustBeRecent);
+                    } else if (!dedup.isDuplicate(m, now())) {
+                        nextOcrPending.set(mk, { mustBeRecent: isNewWindow || messages.length > CHAT_BURST });
+                    }
+                } else {
+                    stable.push(m);
+                }
+            }
+            const candidates = dedup.filterNew(stable, { selfNames, now: now() });
             // A window that turns up later, or a chat panel being opened, shows old messages too: keep those sent since the start.
             const onlyRecent = isNewWindow || candidates.length > CHAT_BURST;
-            fresh.push(...(onlyRecent ? candidates.filter(m => sentSince(m, startedAt, now())) : candidates));
+            fresh.push(
+                ...candidates.filter(m => {
+                    const requireRecent = m.source === 'ocr' ? (mustBeRecentMap.get(m) || onlyRecent) : onlyRecent;
+                    return requireRecent ? sentSince(m, startedAt, now()) : true;
+                })
+            );
         }
+        ocrPending = nextOcrPending;
         diagnostics.note(explainScan(payload, count, source));
         scheduleDispatch(fresh);
     }
@@ -285,6 +311,7 @@ function createChatWatcher({
         pendingMessages = [];
         dedup.clear();
         seededWindows.clear();
+        ocrPending.clear();
         diagnostics.reset();
     }
 

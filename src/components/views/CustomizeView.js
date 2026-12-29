@@ -528,6 +528,13 @@ export class CustomizeView extends LitElement {
             this.fontSize = defaults.fontSize;
             this.googleSearchEnabled = defaults.googleSearchEnabled;
             this.answerChatQuestions = defaults.answerChatQuestions;
+            this.dispatchEvent(
+                new CustomEvent('answer-chat-questions-change', {
+                    detail: { enabled: this.answerChatQuestions },
+                    bubbles: true,
+                    composed: true,
+                })
+            );
             this.preventDisplaySleep = defaults.preventDisplaySleep;
             this.customPrompt = defaults.customPrompt;
             this.theme = defaults.theme;

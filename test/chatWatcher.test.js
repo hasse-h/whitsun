@@ -166,7 +166,8 @@ test('vertexCascade: chat messages are framed with sender and [NO_RESPONSE] filt
     });
 
     const res = await cascade.answer('Sounds good!', { source: 'chat', sender: 'Alice' });
-    assert.equal(res.success, true);
+    assert.equal(res.success, false);
+    assert.equal(res.skipped, true);
     assert.equal(saved.length, 0);
 });
 

@@ -302,9 +302,71 @@ func readingOrder(_ boxes: [TextBox]) -> [String] {
     return rows.flatMap { row in row.sorted(by: { $0.box.minX < $1.box.minX }).map { $0.text } }
 }
 
-let clockPattern = "\\b([01]?[0-9]|2[0-3])[:.][0-5][0-9]\\b"
+func extractChatPanelLines(from boxes: [TextBox]) -> [String] {
+    let specificHeadings: Set<String> = [
+        "in-call messages", "chat messages", "meeting chat",
+        "meddelanden i samtalet", "meddelanden under samtalet", "chattmeddelanden", "möteschatt",
+        "puhelun viestit", "chat-viestit", "kokouschat"
+    ]
+    let genericHeadings: Set<String> = ["chat", "chatt", "keskustelu"]
+    let composers: [String] = [
+        "send a message to everyone", "send a message",
+        "skicka ett meddelande till alla", "skicka ett meddelande",
+        "lähetä viesti kaikille", "lähetä viesti",
+        "type a message", "type a new message",
+        "skriv ett meddelande", "kirjoita viesti"
+    ]
+
+    let heading = boxes
+        .filter { box in
+            guard box.box.minX >= 0.50 else { return false }
+            let lower = box.text.lowercased()
+                .replacingOccurrences(of: "\\s*[×✕x]+$", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if specificHeadings.contains(lower) { return box.box.midY <= 0.93 }
+            if genericHeadings.contains(lower) { return box.box.midY <= 0.90 }
+            return false
+        }
+        .sorted(by: { $0.box.midY > $1.box.midY })
+        .first
+
+    let composer = boxes
+        .filter { box in
+            guard box.box.minX >= 0.50, box.box.midY < 0.35 else { return false }
+            let lower = box.text.lowercased()
+            return composers.contains(where: { lower.contains($0) })
+        }
+        .sorted(by: { $0.box.midY < $1.box.midY })
+        .first
+
+    let leftX: CGFloat
+    let topY: CGFloat
+    let bottomY: CGFloat
+
+    if let h = heading {
+        leftX = max(0.50, h.box.minX - 0.05)
+        topY = h.box.minY
+        if let c = composer, c.box.maxY < h.box.minY {
+            bottomY = c.box.maxY
+        } else {
+            bottomY = 0.04
+        }
+    } else if let c = composer, c.box.midY < 0.30 {
+        leftX = max(0.55, c.box.minX - 0.05)
+        topY = 0.85
+        bottomY = c.box.maxY
+    } else {
+        return []
+    }
+
+    let panelBoxes = boxes.filter { $0.box.minX >= leftX && $0.box.midY < topY && $0.box.midY > bottomY }
+    return readingOrder(panelBoxes)
+}
+
+let ocrCacheVersion = 2
 
 struct OCRCacheEntry: Codable {
+    var version: Int
     var hash: String
     var lines: [String]
     var updatedAt: TimeInterval
@@ -318,6 +380,7 @@ func loadOCRCache(for id: CGWindowID, hash: String) -> [String]? {
     let url = ocrCacheURL(for: id)
     guard let data = try? Data(contentsOf: url),
           let entry = try? JSONDecoder().decode(OCRCacheEntry.self, from: data),
+          entry.version == ocrCacheVersion,
           entry.hash == hash else { return nil }
     return entry.lines
 }
@@ -335,7 +398,7 @@ func saveOCRCache(for id: CGWindowID, hash: String, lines: [String]) {
             }
         }
     }
-    let entry = OCRCacheEntry(hash: hash, lines: lines, updatedAt: now)
+    let entry = OCRCacheEntry(version: ocrCacheVersion, hash: hash, lines: lines, updatedAt: now)
     if let data = try? JSONEncoder().encode(entry) {
         try? data.write(to: ocrCacheURL(for: id), options: .atomic)
     }
@@ -392,9 +455,7 @@ func ocrWindow(id: CGWindowID, languageCorrection: Bool = false, useCache: Bool 
         let text = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { boxes.append(TextBox(text: text, box: observation.boundingBox)) }
     }
-    // The chat panel is on the right in Meet and Teams. Use only that side when it holds message times.
-    let right = boxes.filter { $0.box.minX >= 0.55 }
-    let lines = readingOrder(right.contains(where: { matches($0.text, clockPattern) }) ? right : boxes)
+    let lines = extractChatPanelLines(from: boxes)
     if let hex = imageHash {
         saveOCRCache(for: id, hash: hex, lines: lines)
     }
@@ -417,7 +478,6 @@ func scanScreen(into output: inout ReaderOutput) {
         var windowId: CGWindowID
     }
     var candidates: [Candidate] = []
-    var browserFallbacks: [Candidate] = []
 
     for app in NSWorkspace.shared.runningApplications {
         guard app.activationPolicy == .regular else { continue }
@@ -441,32 +501,9 @@ func scanScreen(into output: inout ReaderOutput) {
                 if isMeetCode {
                     let priority = bundleId.hasPrefix("com.google.Chrome") ? 0 : 1
                     candidates.append(Candidate(priority: priority, appName: appName, bundleId: bundleId, title: window.title, platform: "meet", windowId: window.id))
-                } else if browserFallbacks.count < 2 {
-                    let priority = bundleId.hasPrefix("com.google.Chrome") ? 0 : 1
-                    browserFallbacks.append(Candidate(priority: priority, appName: appName, bundleId: bundleId, title: window.title, platform: "meet", windowId: window.id))
                 }
             }
         }
-    }
-
-    if candidates.isEmpty && !browserFallbacks.isEmpty {
-        for fallback in browserFallbacks.sorted(by: { $0.priority < $1.priority }) {
-            let ocr = ocrWindow(id: fallback.windowId, languageCorrection: true, useCache: true)
-            let joined = ocr.lines.joined(separator: "\n").lowercased()
-            let looksLikeMeet = joined.contains("in-call messages")
-                || joined.contains("send a message to everyone")
-                || joined.contains("let everyone send messages")
-                || matches(joined, "\\b[a-z]{3}-[a-z]{4}-[a-z]{3}\\b")
-            if looksLikeMeet {
-                output.windows.append(WindowInfo(app: fallback.appName, title: fallback.title, platform: "meet",
-                                                 ax: "unavailable", axLineCount: 0, axEnabledNow: false, ocr: ocr.status))
-                if !ocr.lines.isEmpty {
-                    output.messages.append(ChatMessage(sender: "", text: "", time: "", platform: "meet",
-                                                       app: fallback.appName, title: fallback.title, source: "ocr", lines: ocr.lines))
-                }
-            }
-        }
-        return
     }
 
     for candidate in candidates.sorted(by: { $0.priority < $1.priority }) {

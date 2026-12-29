@@ -397,6 +397,7 @@ function createCascade(deps) {
     // Ends a run early. Everything is recorded here, synchronously, so it lands in the right session and in order.
     const cutShort = run => {
         if (run === speculation) return cancelSpeculation();
+        run.cancelled = true;
         abortRun(run);
         run.timing.doneAt = Date.now();
         const latency = logLatency(run, run.shown && cleanAnswer(run.text) ? 'answered' : 'skipped', { superseded: true });
@@ -404,6 +405,7 @@ function createCascade(deps) {
     };
 
     const show = run => {
+        if (run.cancelled || run.controller.signal.aborted) return;
         if (run.shown) return deps.send('update-response', run.text);
         for (const other of [...runs]) {
             if (other === run) break; // newer requests keep running; they take over when they have text
@@ -424,6 +426,7 @@ function createCascade(deps) {
     async function answer(question, options = {}) {
         const q = (question || '').trim();
         if (!q) return { success: false, error: 'Empty question' };
+        if (options.source === 'chat' && !isRequest(q)) return { success: false, skipped: true };
         if (stopped) return { success: false, superseded: true };
         const timed = { receivedAt: Date.now(), ...options };
         const fromChat = options.source === 'chat';
@@ -783,6 +786,7 @@ function createCascade(deps) {
             for (const run of [...runs]) {
                 if (run.source === 'chat') cutShort(run);
             }
+            if (runs.size === 0 && queue.length > 0) drainQueue();
         },
         stop() {
             stopped = true;

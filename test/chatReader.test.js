@@ -84,10 +84,7 @@ test('parser: sender detection covers initials, Nordic times and OCR lines, not 
     const ocr = parseLines(['Fake Ada 23:55', 'Why this metric?', 'Meet at 10:30'], { ocr: true });
     assert.deepEqual(
         ocr.map(m => [m.sender, m.text]),
-        [
-            ['Fake Ada', 'Why this metric?'],
-            ['Fake Ada', 'Meet at 10:30'],
-        ]
+        [['Fake Ada', 'Why this metric? Meet at 10:30']]
     );
     assert.equal(parseLines(['Ada', '10:00', 'Friday 10:30']).at(-1).text, 'Friday 10:30', 'outside OCR this is a message');
 });
@@ -403,6 +400,8 @@ test('screen fallback: watcher processes screen scan when Accessibility is unava
         messages: [{ platform: 'meet', app: 'Google Chrome', title: 'Meet - abc-defg-hij', source: 'ocr', lines: ['Alice 10:00', 'Initial message', 'Bob 10:01', 'New question?'] }],
     };
     await watcher.pollOnce();
+    assert.deepEqual(seen, [], 'OCR message must be stable across two consecutive scans');
+    await watcher.pollOnce();
     assert.deepEqual(seen, ['New question?']);
 
     // When source preference is 'accessibility', screen fallback is not used.
@@ -443,4 +442,47 @@ test('screen fallback: trusted=false without Screen Recording is not processed, 
         },
     });
     assert.deepEqual(capturedArgs, ['--screen']);
+});
+
+test('OCR strict filtering: rejects bookmarks, numeric senders, colon lines, noise, and merges wrapped lines', () => {
+    const noisyOcr = [
+        'Alla bokmärken',
+        '• Alla bokmärken',
+        'Registrera',
+        'Projects • GitLab',
+        '00 • 10:00',
+        '~',
+        'Label: value before header',
+        'TRIEST',
+        'External participants joined',
+        'In-call messages',
+        'Alice Lindqvist 10:05',
+        'How does the new',
+        'pipeline handle latency?',
+        '~',
+        'Bob S. • 10:06',
+        'External participants joined',
+        'Why?',
+        'Send a message to everyone',
+    ];
+    const parsed = parseLines(noisyOcr, { ocr: true, platform: 'meet' });
+    assert.deepEqual(
+        parsed.map(m => [m.sender, m.time, m.text]),
+        [
+            ['Alice Lindqvist', '10:05', 'How does the new pipeline handle latency?'],
+            ['Bob S.', '10:06', 'Why?'],
+        ]
+    );
+});
+
+test('OCR deduplicator: absorbs OCR character jitter without merging different questions', () => {
+    const dedup = createDeduplicator();
+    const first = dedup.filterNew([{ sender: 'Alice', text: 'What is the latency?', time: '10:05', source: 'ocr' }]);
+    assert.equal(first.length, 1);
+
+    const jitter = dedup.filterNew([{ sender: 'AIice', text: 'VVhat is the latency?', time: '10:05', source: 'ocr' }]);
+    assert.equal(jitter.length, 0, 'minor OCR jitter should be deduplicated');
+
+    const different = dedup.filterNew([{ sender: 'Alice', text: 'What is the budget?', time: '10:06', source: 'ocr' }]);
+    assert.equal(different.length, 1, 'genuinely different question must not be merged');
 });
