@@ -219,7 +219,7 @@ test('storage: answerChatQuestions preference persists and history-md logs sourc
         const storage = require('../src/storage');
 
         const prefs = storage.getPreferences();
-        assert.equal(prefs.answerChatQuestions, true);
+        assert.equal(prefs.answerChatQuestions, false);
 
         storage.updatePreference('answerChatQuestions', false);
         assert.equal(storage.getPreferences().answerChatQuestions, false);

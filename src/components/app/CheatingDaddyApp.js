@@ -317,6 +317,7 @@ export class CheatingDaddyApp extends LitElement {
         responseMeta: { type: Array },
         chatAccessibilityMissing: { type: Boolean },
         chatReaderMode: { type: String },
+        answerChatQuestions: { type: Boolean },
         currentResponseIndex: { type: Number },
         selectedScreenshotInterval: { type: String },
         selectedImageQuality: { type: String },
@@ -377,6 +378,7 @@ export class CheatingDaddyApp extends LitElement {
 
             this.currentView = 'main';
             this.selectedProfile = prefs.selectedProfile || 'discussant';
+            this.answerChatQuestions = prefs.answerChatQuestions ?? false;
             this.selectedLanguage = prefs.selectedLanguage || 'en-US';
             this.selectedScreenshotInterval = prefs.selectedScreenshotInterval || '5';
             this.selectedImageQuality = prefs.selectedImageQuality || 'medium';
@@ -615,6 +617,11 @@ export class CheatingDaddyApp extends LitElement {
 
     // ── Settings handlers ──
 
+    async handleToggleAnswerChatQuestions(enabled) {
+        this.answerChatQuestions = Boolean(enabled);
+        await cheatingDaddy.storage.updatePreference('answerChatQuestions', this.answerChatQuestions);
+    }
+
     async handleProfileChange(profile) {
         this.selectedProfile = profile;
         await cheatingDaddy.storage.updatePreference('selectedProfile', profile);
@@ -691,6 +698,9 @@ export class CheatingDaddyApp extends LitElement {
             case 'customize':
                 return html`
                     <customize-view
+                        @answer-chat-questions-change=${e => {
+                            this.answerChatQuestions = Boolean(e.detail?.enabled);
+                        }}
                         .selectedProfile=${this.selectedProfile}
                         .selectedLanguage=${this.selectedLanguage}
                         .selectedScreenshotInterval=${this.selectedScreenshotInterval}
@@ -720,6 +730,8 @@ export class CheatingDaddyApp extends LitElement {
                         .responseMeta=${this.responseMeta}
                         .chatAccessibilityMissing=${this.chatAccessibilityMissing}
                         .chatReaderMode=${this.chatReaderMode}
+                        .answerChatQuestions=${this.answerChatQuestions}
+                        .onToggleAnswerChatQuestions=${enabled => this.handleToggleAnswerChatQuestions(enabled)}
                         .currentResponseIndex=${this.currentResponseIndex}
                         .selectedProfile=${this.selectedProfile}
                         .statusText=${this.statusText}

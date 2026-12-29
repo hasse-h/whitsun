@@ -773,6 +773,17 @@ function createCascade(deps) {
         answerLastHeard,
         emitMemory,
         batcher,
+        cancelChatAnswers() {
+            for (let i = queue.length - 1; i >= 0; i--) {
+                if (isChat(queue[i])) {
+                    const [{ resolve }] = queue.splice(i, 1);
+                    resolve({ success: false, superseded: true });
+                }
+            }
+            for (const run of [...runs]) {
+                if (run.source === 'chat') cutShort(run);
+            }
+        },
         stop() {
             stopped = true;
             clearTimeout(speculateTimer);

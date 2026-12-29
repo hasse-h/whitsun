@@ -1955,6 +1955,7 @@ const chatWatcher = createChatWatcher({
     },
     onMessage(msg) {
         if (!msg || !msg.text) return;
+        if (getPreferences().answerChatQuestions === false) return;
         if (cascade) {
             logTransportEvent('chat.message', { sender: msg.sender || '', text: msg.text });
             cascade.answerInBackground(msg.text, { source: 'chat', sender: msg.sender || '' });
@@ -1970,7 +1971,7 @@ function startChatWatcherIfEnabled() {
         return;
     }
     sessionActiveForChat = true;
-    if (getPreferences().answerChatQuestions !== false) chatWatcher.start();
+    if (getPreferences().answerChatQuestions === true) chatWatcher.start();
 }
 
 function stopChatWatcher() {
@@ -1983,6 +1984,8 @@ function setAnswerChatQuestionsEnabled(enabled) {
         chatWatcher.start();
     } else {
         chatWatcher.stop();
+        cascade?.cancelChatAnswers?.();
+        sendToRenderer('chat-accessibility-status', null);
     }
 }
 
