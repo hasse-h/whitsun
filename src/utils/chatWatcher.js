@@ -78,6 +78,9 @@ function explainScan(payload, messageCount, source = 'auto') {
     if (!payload || typeof payload !== 'object') return { reason: 'reader-failed', message: 'the chat reader returned nothing' };
     if (payload.error) return { reason: payload.error.code, message: `the chat reader failed: ${payload.error.message}` };
     const screenMode = isScreenMode(payload, source);
+    if (source === 'screen' && !payload.screenRecording) {
+        return { reason: 'no-screen-recording-permission', message: 'Screen Recording permission is missing' };
+    }
     if (!payload.trusted && !screenMode) return { reason: 'no-accessibility-permission', message: 'Accessibility permission is missing' };
     if (messageCount > 0) return null;
 

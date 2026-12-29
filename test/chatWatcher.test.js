@@ -357,3 +357,12 @@ test('reader paths: dev checkout resolves the built helper and the JXA fallback 
     const packaged = defaultResolveReader({ isPackaged: true, resourcesPath: '/Apps/Whitsun.app/Contents/Resources' });
     assert.strictEqual(packaged.binaryPath, path.join('/Apps/Whitsun.app/Contents/Resources', 'MeetingChatReader'));
 });
+
+test('explainScan: reports missing Screen Recording permission when source is screen and screenRecording is false', () => {
+    const { explainScan } = require('../src/utils/chatWatcher');
+    const result = explainScan({ trusted: false, screenRecording: false, windows: [], apps: [] }, 0, 'screen');
+    assert.deepEqual(result, {
+        reason: 'no-screen-recording-permission',
+        message: 'Screen Recording permission is missing',
+    });
+});
