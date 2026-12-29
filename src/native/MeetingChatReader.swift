@@ -363,6 +363,7 @@ func extractChatPanelLines(from boxes: [TextBox]) -> [String] {
     return readingOrder(panelBoxes)
 }
 
+let clockPattern = "\\b([01]?[0-9]|2[0-3])[:.][0-5][0-9]\\b"
 let ocrCacheVersion = 2
 
 struct OCRCacheEntry: Codable {
