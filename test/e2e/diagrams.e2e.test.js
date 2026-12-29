@@ -167,10 +167,17 @@ test('zoom, pan, full size, copy and export', async () => {
     await button('Reset zoom').click();
     assert.ok(Math.abs((await width()) - start) < 1);
     const area = await box.boundingBox();
+    const rcBox = await page.locator('assistant-view #responseContainer').boundingBox();
+    assert.ok(area.height <= rcBox.height * 0.68 + 2, `inline diagram height ${area.height} should be <= 68% of #responseContainer ${rcBox.height}`);
     await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
     await page.mouse.wheel(0, -300);
     await page.waitForTimeout(100);
-    assert.ok((await width()) > start * 1.2, 'mouse wheel zooms');
+    assert.ok(Math.abs((await width()) - start) < 1, 'plain mouse wheel does not zoom inline diagram');
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -300);
+    await page.keyboard.up('Control');
+    await page.waitForTimeout(100);
+    assert.ok((await width()) > start * 1.2, 'Ctrl + mouse wheel zooms inline diagram');
     const before = await svg.boundingBox();
     await page.mouse.down();
     await page.mouse.move(area.x + area.width / 2 + 60, area.y + area.height / 2 + 20, { steps: 3 });
@@ -179,10 +186,18 @@ test('zoom, pan, full size, copy and export', async () => {
 
     await button('Show the diagram full size').click();
     const dialog = page.locator('assistant-view dialog[open]');
-    await dialog.locator('svg').waitFor();
+    const fullSvg = dialog.locator('svg');
+    await fullSvg.waitFor();
     await shot('full');
     const size = await dialog.boundingBox();
     assert.ok(size.width >= (await page.evaluate(() => window.innerWidth)) - 1);
+    const fullVpBox = await dialog.locator('.diagram-viewport').boundingBox();
+    assert.ok(fullVpBox.height > size.height * 0.85, `full-size viewport ${fullVpBox.height} should fill dialog ${size.height} (no 82vh cap)`);
+    const fullStart = (await fullSvg.boundingBox()).width;
+    await page.mouse.move(fullVpBox.x + fullVpBox.width / 2, fullVpBox.y + fullVpBox.height / 2);
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(100);
+    assert.ok((await fullSvg.boundingBox()).width > fullStart * 1.2, 'plain mouse wheel zooms in full-size dialog');
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
 

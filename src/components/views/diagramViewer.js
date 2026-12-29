@@ -116,6 +116,7 @@ export const diagramStyles = css`
     dialog.diagram-full .diagram-viewport {
         flex: 1;
         height: auto;
+        max-height: none;
     }
 `;
 
@@ -173,9 +174,12 @@ function createViewport({ svg, size }, { fitHeight = false, maxZoom = 1 } = {}) 
         touched = false;
         if (!box.clientWidth) return;
         if (fitHeight) {
-            // As tall as the diagram needs at this width, within limits.
+            // As tall as the diagram needs at this width, capped to ~68% of #responseContainer so it doesn't trap the answer area.
             const natural = size.height * Math.min(maxZoom, box.clientWidth / size.width);
-            box.style.height = `${Math.round(Math.min(Math.max(natural + 16, 200), Math.max(360, window.innerHeight * 0.82)))}px`;
+            const container = box.closest('#responseContainer');
+            const cap = container && container.clientHeight ? Math.round(container.clientHeight * 0.68) : Math.round(window.innerHeight * 0.56);
+            const minH = Math.min(200, cap);
+            box.style.height = `${Math.round(Math.min(Math.max(natural + 16, minH), cap))}px`;
         }
         apply(lib().fitView(size, { width: box.clientWidth, height: box.clientHeight }, maxZoom));
     };
@@ -188,6 +192,7 @@ function createViewport({ svg, size }, { fitHeight = false, maxZoom = 1 } = {}) 
     box.addEventListener(
         'wheel',
         e => {
+            if (fitHeight && !e.ctrlKey && !e.metaKey) return;
             e.preventDefault();
             const rect = box.getBoundingClientRect();
             zoom(WHEEL_STEP ** -e.deltaY, { x: e.clientX - rect.left, y: e.clientY - rect.top });

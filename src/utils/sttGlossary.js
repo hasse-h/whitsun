@@ -128,17 +128,20 @@ function addressRules(name, { odd, words }) {
 }
 const RULES = Object.fromEntries(Object.entries(MISHEARD).map(([name, forms]) => [name, addressRules(name, forms)]));
 
+const TECH_CONTEXT_RE =
+    /\b(loss|contrastive|objective|nce|temperature|embedding\w*|representation\w*|encoder\w*|batch|negatives?|positives?|cosine|similarity|softmax|clip|simclr|moco|training|train|retrieval|search|ranking|rerank\w*|bm25|splade|faiss|hnsw|dense|sparse|vector\w*|index\w*|embed\w*|query|queries|token\w*|late[- ]interaction|maxsim|passage\w*|document\w*|model\w*|neural|scale|scaling|latency|dot[- ]product|ndcg|mrr|recall)\b/i;
+
 // Safe post-ASR normalization for ML/search/retrieval terms. Only replaces forms that are not ordinary English,
-// or ordinary words ("splayed") only in unambiguous technical contexts.
+// or ordinary words ("splayed", "Colbert", split "info ce") only in unambiguous technical contexts.
 const ASR_TERM_RULES = [
-    [/\binfo\s*(?:and|n)?\s*ce\b/gi, 'InfoNCE'],
+    [/\binfo\s+(?:and|n)?\s*ce\b/gi, (match, offset, text) => (TECH_CONTEXT_RE.test(text) ? 'InfoNCE' : match)],
     [/\binfonce\b/gi, 'InfoNCE'],
     [/\bn\s*d\s*c\s*g\b/gi, 'NDCG'],
     [/\bnd\s*cg\b/gi, 'NDCG'],
     [/\bb\s*m\s*25\b/gi, 'BM25'],
     [/\b(?:coal|col)[ -]bert\b/gi, 'ColBERT'],
-    // "Colbert" is also a surname ("Stephen Colbert"): keep it when a capitalised first name comes before it.
-    [/\bcolbert\b/gi, (match, offset, text) => (/\p{Lu}\p{Ll}+\s+$/u.test(text.slice(0, offset)) && /^C/.test(match) ? match : 'ColBERT')],
+    // "Colbert" is also a surname ("Stephen Colbert", "Mr. Colbert"): only rewrite capitalised "Colbert" in technical context.
+    [/\bcolbert\b/gi, (match, offset, text) => (/^C/.test(match) && !TECH_CONTEXT_RE.test(text) ? match : 'ColBERT')],
     [/\bsplade\b/gi, 'SPLADE'],
     [/\bsplare\b/gi, 'SPLARE'],
     [/\b(sparse|dense|retrieval|search|ranking|bm25|vector|index|model|neural|query|token|hybrid)\s+splayed\b/gi, '$1 SPLADE'],
@@ -166,6 +169,9 @@ function normalizeAsrTerms(text) {
     return out;
 }
 
+// Terms handled by ASR_TERM_RULES must not be unconditionally rewritten by the spelling map.
+const ASR_OWNED_WORDS = new Set(['colbert', 'infonce', 'flashattention', 'lambdamart', 'xgboost', 'lightgbm', 'qlora']);
+
 // Returns text => corrected text. Changes only what cannot be ordinary English: a misheard name used to address someone,
 // misheard ML/search terms, and the spelling of glossary words that have an accent or an inner capital.
 function createNameCorrector(glossary) {
@@ -173,6 +179,7 @@ function createNameCorrector(glossary) {
     const spelling = new Map();
     for (const word of glossary.flatMap(term => term.split(' '))) {
         if (word.length < 5 || !/^\p{L}+$/u.test(word)) continue;
+        if (ASR_OWNED_WORDS.has(fold(word))) continue;
         const hasAccent = fold(word) !== word.toLowerCase();
         const hasInnerCapital = /\p{Ll}\p{Lu}/u.test(word);
         if (hasAccent || hasInnerCapital) spelling.set(fold(word), word);
