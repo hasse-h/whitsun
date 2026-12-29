@@ -99,7 +99,7 @@ test('chatWatcher: seeds pre-session baseline messages and dispatches only new e
     watcher.start();
     await new Promise(r => setTimeout(r, 20));
     assert.equal(dispatched.length, 0);
-    assert.deepEqual(statuses, [{ trusted: true }]);
+    assert.deepEqual(statuses, [{ trusted: true, mode: 'accessibility', screenRecording: false }]);
 
     await watcher.pollOnce();
     watcher.stop();
@@ -125,7 +125,7 @@ test('chatWatcher: handles missing Accessibility permission gracefully without c
     await new Promise(r => setTimeout(r, 20));
     watcher.stop();
 
-    assert.deepEqual(statuses, [{ trusted: false }]);
+    assert.deepEqual(statuses, [{ trusted: false, mode: 'none', screenRecording: false }]);
     assert.equal(dispatched.length, 0);
 });
 
@@ -166,7 +166,8 @@ test('vertexCascade: chat messages are framed with sender and [NO_RESPONSE] filt
     });
 
     const res = await cascade.answer('Sounds good!', { source: 'chat', sender: 'Alice' });
-    assert.equal(res.success, true);
+    assert.equal(res.success, false);
+    assert.equal(res.skipped, true);
     assert.equal(saved.length, 0);
 });
 
@@ -219,7 +220,7 @@ test('storage: answerChatQuestions preference persists and history-md logs sourc
         const storage = require('../src/storage');
 
         const prefs = storage.getPreferences();
-        assert.equal(prefs.answerChatQuestions, true);
+        assert.equal(prefs.answerChatQuestions, false);
 
         storage.updatePreference('answerChatQuestions', false);
         assert.equal(storage.getPreferences().answerChatQuestions, false);
@@ -356,4 +357,13 @@ test('reader paths: dev checkout resolves the built helper and the JXA fallback 
     assert.ok(paths.jxaPath.endsWith(path.join('src', 'native', 'meetingChatReader.jxa.js')), paths.jxaPath);
     const packaged = defaultResolveReader({ isPackaged: true, resourcesPath: '/Apps/Whitsun.app/Contents/Resources' });
     assert.strictEqual(packaged.binaryPath, path.join('/Apps/Whitsun.app/Contents/Resources', 'MeetingChatReader'));
+});
+
+test('explainScan: reports missing Screen Recording permission when source is screen and screenRecording is false', () => {
+    const { explainScan } = require('../src/utils/chatWatcher');
+    const result = explainScan({ trusted: false, screenRecording: false, windows: [], apps: [] }, 0, 'screen');
+    assert.deepEqual(result, {
+        reason: 'no-screen-recording-permission',
+        message: 'Screen Recording permission is missing',
+    });
 });

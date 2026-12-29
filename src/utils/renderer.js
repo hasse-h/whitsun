@@ -613,103 +613,151 @@ async function captureManualScreenshot(imageQuality = null) {
     const quality = imageQuality || currentImageQuality;
 
     let stream;
+    let fallbackDataUrl = null;
     try {
         stream = await ensureScreenStream();
     } catch (err) {
-        console.error('Screen capture was not allowed:', err);
-        cheatingDaddy.setStatus('Screen capture not allowed');
-        return;
+        const errName = err?.name || 'Error';
+        const errMsg = err?.message || String(err);
+        console.error(`Screen capture failed (${errName}): ${errMsg}`, err);
+        try {
+            const nativeRes = await ipc.invoke('capture-screen-native');
+            if (nativeRes?.success && nativeRes.dataUrl) {
+                fallbackDataUrl = nativeRes.dataUrl;
+            } else {
+                cheatingDaddy.setStatus(`Screen capture failed (${errName})`);
+                return;
+            }
+        } catch (fallbackErr) {
+            console.error('Native screen capture fallback failed:', fallbackErr);
+            cheatingDaddy.setStatus(`Screen capture failed (${errName})`);
+            return;
+        }
     }
 
-    // Lazy init of video element
-    if (!hiddenVideo) {
-        hiddenVideo = document.createElement('video');
-        hiddenVideo.srcObject = stream;
-        hiddenVideo.muted = true;
-        hiddenVideo.playsInline = true;
-        await hiddenVideo.play();
+    let srcW;
+    let srcH;
+    let drawSource;
 
-        await new Promise(resolve => {
-            if (hiddenVideo.readyState >= 2) return resolve();
-            hiddenVideo.onloadedmetadata = () => resolve();
-        });
+    if (fallbackDataUrl) {
+        let img;
+        try {
+            img = await new Promise((resolve, reject) => {
+                const i = new Image();
+                i.onload = () => resolve(i);
+                i.onerror = () => reject(new Error('Failed to decode native screenshot'));
+                i.src = fallbackDataUrl;
+            });
+        } catch (decodeErr) {
+            console.error('Failed to decode native screenshot:', decodeErr);
+            cheatingDaddy.setStatus('Screen capture failed (decode)');
+            return;
+        }
+        srcW = img.naturalWidth;
+        srcH = img.naturalHeight;
+        drawSource = img;
+        if (!offscreenCanvas) {
+            offscreenCanvas = document.createElement('canvas');
+            offscreenContext = offscreenCanvas.getContext('2d');
+        }
+    } else {
+        // Lazy init of video element
+        if (!hiddenVideo) {
+            hiddenVideo = document.createElement('video');
+            hiddenVideo.srcObject = stream;
+            hiddenVideo.muted = true;
+            hiddenVideo.playsInline = true;
+            await hiddenVideo.play();
 
-        // Lazy init of canvas based on video dimensions
-        offscreenCanvas = document.createElement('canvas');
-        offscreenCanvas.width = hiddenVideo.videoWidth;
-        offscreenCanvas.height = hiddenVideo.videoHeight;
-        offscreenContext = offscreenCanvas.getContext('2d');
-    }
+            await new Promise(resolve => {
+                if (hiddenVideo.readyState >= 2) return resolve();
+                hiddenVideo.onloadedmetadata = () => resolve();
+            });
 
-    // Check if video is ready
-    if (hiddenVideo.readyState < 2) {
-        console.warn('Video not ready yet, skipping screenshot');
-        return;
+            // Lazy init of canvas based on video dimensions
+            offscreenCanvas = document.createElement('canvas');
+            offscreenCanvas.width = hiddenVideo.videoWidth;
+            offscreenCanvas.height = hiddenVideo.videoHeight;
+            offscreenContext = offscreenCanvas.getContext('2d');
+        }
+
+        // Check if video is ready
+        if (hiddenVideo.readyState < 2) {
+            console.warn('Video not ready yet, skipping screenshot');
+            return;
+        }
+
+        srcW = hiddenVideo.videoWidth;
+        srcH = hiddenVideo.videoHeight;
+        drawSource = hiddenVideo;
     }
 
     // Downscale to max 1280px wide for faster transfer — vision models don't need 4K
-    const MAX_WIDTH = 1280;
-    const srcW = hiddenVideo.videoWidth;
-    const srcH = hiddenVideo.videoHeight;
-    let destW = srcW;
-    let destH = srcH;
-    if (srcW > MAX_WIDTH) {
-        destW = MAX_WIDTH;
-        destH = Math.round(srcH * (MAX_WIDTH / srcW));
-    }
-    offscreenCanvas.width = destW;
-    offscreenCanvas.height = destH;
-    offscreenContext.drawImage(hiddenVideo, 0, 0, destW, destH);
-
-    let qualityValue;
-    switch (quality) {
-        case 'high':
-            qualityValue = 0.85;
-            break;
-        case 'medium':
-            qualityValue = 0.6;
-            break;
-        case 'low':
-            qualityValue = 0.4;
-            break;
-        default:
-            qualityValue = 0.6;
-    }
-
-    const blob = await new Promise(resolve => offscreenCanvas.toBlob(resolve, 'image/jpeg', qualityValue));
-    if (!blob) {
-        console.error('Failed to create blob from canvas');
-        return;
-    }
-    const base64data = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(String(reader.result || '').split(',')[1]);
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(blob);
-    });
-    if (!base64data || base64data.length < 100) {
-        console.error('Invalid base64 data generated');
-        return;
-    }
-
-    console.log(`Sending image: ${destW}x${destH}, ~${Math.round(base64data.length / 1024)}KB`);
-
-    // Send image with prompt to HTTP API (response streams via IPC events)
     try {
-        const result = await ipc.invoke('send-image-content', {
-            data: base64data,
-            prompt: MANUAL_SCREENSHOT_PROMPT,
+        const MAX_WIDTH = 1280;
+        let destW = srcW;
+        let destH = srcH;
+        if (srcW > MAX_WIDTH) {
+            destW = MAX_WIDTH;
+            destH = Math.round(srcH * (MAX_WIDTH / srcW));
+        }
+        offscreenCanvas.width = destW;
+        offscreenCanvas.height = destH;
+        offscreenContext.drawImage(drawSource, 0, 0, destW, destH);
+
+        let qualityValue;
+        switch (quality) {
+            case 'high':
+                qualityValue = 0.85;
+                break;
+            case 'medium':
+                qualityValue = 0.6;
+                break;
+            case 'low':
+                qualityValue = 0.4;
+                break;
+            default:
+                qualityValue = 0.6;
+        }
+
+        const blob = await new Promise(resolve => offscreenCanvas.toBlob(resolve, 'image/jpeg', qualityValue));
+        if (!blob) {
+            console.error('Failed to create blob from canvas');
+            return;
+        }
+        const base64data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(String(reader.result || '').split(',')[1]);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
         });
-        if (result.success) {
-            console.log(`Image response completed from ${result.model}`);
-            // Response already displayed via streaming events (new-response/update-response)
-        } else {
-            console.error('Failed to get image response:', result.error);
-            cheatingDaddy.addNewResponse(`Error: ${result.error}`);
+        if (!base64data || base64data.length < 100) {
+            console.error('Invalid base64 data generated');
+            return;
+        }
+
+        console.log(`Sending image: ${destW}x${destH}, ~${Math.round(base64data.length / 1024)}KB`);
+
+        // Send image with prompt to HTTP API (response streams via IPC events)
+        try {
+            const result = await ipc.invoke('send-image-content', {
+                data: base64data,
+                prompt: MANUAL_SCREENSHOT_PROMPT,
+            });
+            if (result.success) {
+                console.log(`Image response completed from ${result.model}`);
+                // Response already displayed via streaming events (new-response/update-response)
+            } else {
+                console.error('Failed to get image response:', result.error);
+                cheatingDaddy.addNewResponse(`Error: ${result.error}`);
+            }
+        } catch (err) {
+            console.error('Failed to get image response:', err);
+            cheatingDaddy.addNewResponse(`Error: ${err.message}`);
         }
     } catch (err) {
-        console.error('Failed to get image response:', err);
-        cheatingDaddy.addNewResponse(`Error: ${err.message}`);
+        console.error('Screen capture processing failed:', err);
+        cheatingDaddy.setStatus('Screen capture failed');
     }
 }
 

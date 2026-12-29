@@ -208,7 +208,7 @@ export class CustomizeView extends LitElement {
         this.onImageQualityChange = () => {};
         this.onLayoutModeChange = () => {};
         this.googleSearchEnabled = true;
-        this.answerChatQuestions = true;
+        this.answerChatQuestions = false;
         this.preventDisplaySleep = true;
         this.isClearing = false;
         this.isRestoring = false;
@@ -266,7 +266,7 @@ export class CustomizeView extends LitElement {
         try {
             const [prefs, keybinds] = await Promise.all([cheatingDaddy.storage.getPreferences(), cheatingDaddy.storage.getKeybinds()]);
             this.googleSearchEnabled = prefs.googleSearchEnabled ?? true;
-            this.answerChatQuestions = prefs.answerChatQuestions ?? true;
+            this.answerChatQuestions = prefs.answerChatQuestions ?? false;
             this.preventDisplaySleep = prefs.preventDisplaySleep ?? true;
             this.fontSize = Number(prefs.fontSize) > 0 ? Number(prefs.fontSize) : 20;
             this.audioMode = prefs.audioMode ?? 'both';
@@ -415,6 +415,13 @@ export class CustomizeView extends LitElement {
     async handleAnswerChatQuestionsChange(e) {
         this.answerChatQuestions = e.target.checked;
         await cheatingDaddy.storage.updatePreference('answerChatQuestions', this.answerChatQuestions);
+        this.dispatchEvent(
+            new CustomEvent('answer-chat-questions-change', {
+                detail: { enabled: this.answerChatQuestions },
+                bubbles: true,
+                composed: true,
+            })
+        );
     }
 
     async handlePreventDisplaySleepChange(e) {
@@ -496,7 +503,7 @@ export class CustomizeView extends LitElement {
             micDeviceId: 'default',
                 fontSize: 20,
                 googleSearchEnabled: false,
-                answerChatQuestions: true,
+                answerChatQuestions: false,
                 preventDisplaySleep: true,
                 theme: 'dark',
             };
@@ -521,6 +528,13 @@ export class CustomizeView extends LitElement {
             this.fontSize = defaults.fontSize;
             this.googleSearchEnabled = defaults.googleSearchEnabled;
             this.answerChatQuestions = defaults.answerChatQuestions;
+            this.dispatchEvent(
+                new CustomEvent('answer-chat-questions-change', {
+                    detail: { enabled: this.answerChatQuestions },
+                    bubbles: true,
+                    composed: true,
+                })
+            );
             this.preventDisplaySleep = defaults.preventDisplaySleep;
             this.customPrompt = defaults.customPrompt;
             this.theme = defaults.theme;
@@ -708,7 +722,7 @@ export class CustomizeView extends LitElement {
                         @change=${this.handleAnswerChatQuestionsChange}
                     />
                     <div>
-                        <div style="font-weight:500;">Answer chat questions</div>
+                        <div style="font-weight:500;">Read meeting chat</div>
                         <div class="control-help" style="margin-top:2px;">
                             Whitsun reads new messages from Google Meet and Microsoft Teams chat and answers real questions live.
                         </div>

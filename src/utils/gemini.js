@@ -1945,15 +1945,17 @@ function setupGeminiIpcHandlers(geminiSessionRef) {
 let sessionActiveForChat = false;
 const chatWatcher = createChatWatcher({
     isPaused: () => powerState.isPaused(),
+    getSource: () => getPreferences().chatReaderSource || 'auto',
     onDiagnostic(problem) {
         console.warn(`Meeting chat: ${problem.message} [${problem.reason}]`);
         logTransportEvent('chat.reader', problem);
     },
-    onAccessibilityStatus({ trusted }) {
-        sendToRenderer('chat-accessibility-status', { trusted });
+    onAccessibilityStatus(status) {
+        sendToRenderer('chat-accessibility-status', status);
     },
     onMessage(msg) {
         if (!msg || !msg.text) return;
+        if (getPreferences().answerChatQuestions === false) return;
         if (cascade) {
             logTransportEvent('chat.message', { sender: msg.sender || '', text: msg.text });
             cascade.answerInBackground(msg.text, { source: 'chat', sender: msg.sender || '' });
@@ -1969,7 +1971,7 @@ function startChatWatcherIfEnabled() {
         return;
     }
     sessionActiveForChat = true;
-    if (getPreferences().answerChatQuestions !== false) chatWatcher.start();
+    if (getPreferences().answerChatQuestions === true) chatWatcher.start();
 }
 
 function stopChatWatcher() {
@@ -1982,6 +1984,8 @@ function setAnswerChatQuestionsEnabled(enabled) {
         chatWatcher.start();
     } else {
         chatWatcher.stop();
+        cascade?.cancelChatAnswers?.();
+        sendToRenderer('chat-accessibility-status', null);
     }
 }
 

@@ -61,6 +61,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 test('a meeting chat question is answered by the cascade and saved with its sender', async () => {
     assert.ok(chatCallbacks, 'gemini.js creates the chat watcher');
     storage.updatePreference('vertexMode', 'cascade');
+    storage.updatePreference('answerChatQuestions', true);
     assert.equal((await gemini.initializeVertexSession({ prepContext: '' })).success, true);
     sent.length = 0;
     chatCallbacks.onMessage({ sender: 'Bob', text: 'Can we ship on Friday?' });
@@ -76,6 +77,7 @@ test('a meeting chat question is answered by the cascade and saved with its send
 });
 
 test('the chat watcher runs exactly as long as the session, however the session ends', async () => {
+    storage.updatePreference('answerChatQuestions', true);
     const start = () => gemini.initializeVertexSession({ prepContext: '', audioMode: 'mic_only' });
     assert.equal((await start()).success, true);
     assert.equal(watching, true, 'also without system audio');
@@ -98,4 +100,12 @@ test('the chat watcher runs exactly as long as the session, however the session 
 test.after(() => {
     Object.defineProperty(process, 'platform', { value: realPlatform });
     fs.rmSync(process.env.DISCUSSANT_CONFIG_DIR, { recursive: true, force: true });
+});
+
+test('setAnswerChatQuestionsEnabled(false) stops watcher, clears status, and drops chat messages', async () => {
+    storage.updatePreference('answerChatQuestions', true);
+    gemini.setAnswerChatQuestionsEnabled(true);
+    gemini.setAnswerChatQuestionsEnabled(false);
+    assert.equal(watching, false);
+    assert.ok(sent.some(([ch, data]) => ch === 'chat-accessibility-status' && data === null));
 });

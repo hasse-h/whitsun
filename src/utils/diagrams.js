@@ -188,10 +188,14 @@
 
     const clampZoom = zoom => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
 
-    // The view { zoom, x, y } that shows a whole diagram, centred, enlarged at most to maxZoom.
-    function fitView(size, viewport, maxZoom = 1) {
-        const zoom = clampZoom(Math.min(maxZoom, viewport.width / size.width, viewport.height / size.height));
-        return { zoom, x: (viewport.width - size.width * zoom) / 2, y: (viewport.height - size.height * zoom) / 2 };
+    // The view { zoom, x, y } that shows a whole diagram, centred when it fits, or top-left aligned when scrolling.
+    function fitView(size, viewport, maxZoom = 1, minZoom = MIN_ZOOM) {
+        const zoom = clampZoom(Math.max(minZoom, Math.min(maxZoom, viewport.width / size.width, viewport.height / size.height)));
+        return {
+            zoom,
+            x: Math.max(0, (viewport.width - size.width * zoom) / 2),
+            y: Math.max(0, (viewport.height - size.height * zoom) / 2),
+        };
     }
 
     // Zooms by `factor` and keeps the point under the pointer where it is.

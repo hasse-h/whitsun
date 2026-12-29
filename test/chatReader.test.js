@@ -84,10 +84,7 @@ test('parser: sender detection covers initials, Nordic times and OCR lines, not 
     const ocr = parseLines(['Fake Ada 23:55', 'Why this metric?', 'Meet at 10:30'], { ocr: true });
     assert.deepEqual(
         ocr.map(m => [m.sender, m.text]),
-        [
-            ['Fake Ada', 'Why this metric?'],
-            ['Fake Ada', 'Meet at 10:30'],
-        ]
+        [['Fake Ada', 'Why this metric? Meet at 10:30']]
     );
     assert.equal(parseLines(['Ada', '10:00', 'Friday 10:30']).at(-1).text, 'Friday 10:30', 'outside OCR this is a message');
 });
@@ -327,4 +324,165 @@ test('JXA reader: Chromium accessibility is switched on once, then the page is r
     assert.equal(out.windows[0].ax, 'ok');
     assert.equal(parseReaderOutput(out).length, 3);
     assert.ok(!out.messages[0].lines.includes('Bookmarks'));
+});
+
+test('screen fallback: OCR Meet-style lines parse and deduplicate across jitter and scrolling', () => {
+    const parsed = parseReaderOutput({
+        messages: [
+            {
+                platform: 'meet',
+                app: 'Google Chrome',
+                title: 'Meet - abc-defg-hij',
+                source: 'ocr',
+                lines: ['Alice Smith 14:22', 'Can you share the slides?', 'Bob 14:23', 'Yes, one second.'],
+            },
+        ],
+    });
+    assert.equal(parsed.length, 2);
+    assert.deepEqual(
+        parsed.map(m => ({ sender: m.sender, time: m.time, text: m.text })),
+        [
+            { sender: 'Alice Smith', time: '14:22', text: 'Can you share the slides?' },
+            { sender: 'Bob', time: '14:23', text: 'Yes, one second.' },
+        ]
+    );
+
+    const dedup = createDeduplicator();
+    dedup.seed(parsed, 1000);
+    // OCR punctuation jitter + scrolling keeps old message suppressed and only surfaces new ones.
+    const next = parseReaderOutput({
+        messages: [
+            {
+                platform: 'meet',
+                app: 'Google Chrome',
+                source: 'ocr',
+                lines: ['Alice Smith 14:22', 'Can you share the slides', 'Bob 14:23', 'Yes one second', 'Carol 14:24', 'What about the budget?'],
+            },
+        ],
+    });
+    const fresh = dedup.filterNew(next, { now: 2000 });
+    assert.deepEqual(
+        fresh.map(m => m.text),
+        ['What about the budget?']
+    );
+});
+
+test('screen fallback: watcher processes screen scan when Accessibility is unavailable and Screen Recording is granted', async () => {
+    const statuses = [];
+    const seen = [];
+    const problems = [];
+    let currentSource = 'auto';
+    let payload = {
+        trusted: false,
+        screenRecording: true,
+        mode: 'screen',
+        windows: [{ app: 'Google Chrome', title: 'Meet - abc-defg-hij', platform: 'meet', ax: 'unavailable', ocr: 'ok' }],
+        messages: [{ platform: 'meet', app: 'Google Chrome', title: 'Meet - abc-defg-hij', source: 'ocr', lines: ['Alice 10:00', 'Initial message'] }],
+    };
+
+    const watcher = createChatWatcher({
+        debounceMs: 0,
+        getSource: () => currentSource,
+        readOnce: () => Promise.resolve(payload),
+        onMessage: m => seen.push(m.text),
+        onAccessibilityStatus: s => statuses.push(s),
+        onDiagnostic: p => problems.push(p),
+    });
+
+    watcher.start();
+    await watcher.pollOnce();
+    assert.deepEqual(seen, [], 'seeded messages on first scan are not answered');
+    assert.deepEqual(statuses[0], { trusted: false, mode: 'screen', screenRecording: true });
+    assert.ok(problems.some(p => p.reason === 'screen-mode' && /Reading chat from screen/.test(p.message)));
+
+    payload = {
+        ...payload,
+        messages: [{ platform: 'meet', app: 'Google Chrome', title: 'Meet - abc-defg-hij', source: 'ocr', lines: ['Alice 10:00', 'Initial message', 'Bob 10:01', 'New question?'] }],
+    };
+    await watcher.pollOnce();
+    assert.deepEqual(seen, [], 'OCR message must be stable across two consecutive scans');
+    await watcher.pollOnce();
+    assert.deepEqual(seen, ['New question?']);
+
+    // When source preference is 'accessibility', screen fallback is not used.
+    currentSource = 'accessibility';
+    payload = {
+        ...payload,
+        messages: [{ platform: 'meet', app: 'Google Chrome', title: 'Meet - abc-defg-hij', source: 'ocr', lines: ['Bob 10:02', 'Should be ignored?'] }],
+    };
+    await watcher.pollOnce();
+    assert.deepEqual(seen, ['New question?']);
+    watcher.stop();
+});
+
+test('screen fallback: trusted=false without Screen Recording is not processed, and --screen is passed when source=screen', async () => {
+    const seen = [];
+    const problems = [];
+    const watcher = createChatWatcher({
+        debounceMs: 0,
+        readOnce: () => Promise.resolve({ trusted: false, screenRecording: false, windows: [], messages: [] }),
+        onMessage: m => seen.push(m.text),
+        onDiagnostic: p => problems.push(p),
+    });
+    watcher.start();
+    await watcher.pollOnce();
+    assert.deepEqual(seen, []);
+    assert.equal(problems[0]?.reason, 'no-accessibility-permission');
+    watcher.stop();
+
+    let capturedArgs = null;
+    await defaultRunReader({
+        binaryPath: '/reader',
+        jxaPath: '/jxa',
+        source: 'screen',
+        fsImpl: { existsSync: () => true },
+        execFileImpl: (cmd, args, opts, done) => {
+            capturedArgs = args;
+            done(null, '{"trusted":false,"screenRecording":true,"mode":"screen","windows":[],"messages":[]}\n', '');
+        },
+    });
+    assert.deepEqual(capturedArgs, ['--screen']);
+});
+
+test('OCR strict filtering: rejects bookmarks, numeric senders, colon lines, noise, and merges wrapped lines', () => {
+    const noisyOcr = [
+        'Alla bokmärken',
+        '• Alla bokmärken',
+        'Registrera',
+        'Projects • GitLab',
+        '00 • 10:00',
+        '~',
+        'Label: value before header',
+        'TRIEST',
+        'External participants joined',
+        'In-call messages',
+        'Alice Lindqvist 10:05',
+        'How does the new',
+        'pipeline handle latency?',
+        '~',
+        'Bob S. • 10:06',
+        'External participants joined',
+        'Why?',
+        'Send a message to everyone',
+    ];
+    const parsed = parseLines(noisyOcr, { ocr: true, platform: 'meet' });
+    assert.deepEqual(
+        parsed.map(m => [m.sender, m.time, m.text]),
+        [
+            ['Alice Lindqvist', '10:05', 'How does the new pipeline handle latency?'],
+            ['Bob S.', '10:06', 'Why?'],
+        ]
+    );
+});
+
+test('OCR deduplicator: absorbs OCR character jitter without merging different questions', () => {
+    const dedup = createDeduplicator();
+    const first = dedup.filterNew([{ sender: 'Alice', text: 'What is the latency?', time: '10:05', source: 'ocr' }]);
+    assert.equal(first.length, 1);
+
+    const jitter = dedup.filterNew([{ sender: 'AIice', text: 'VVhat is the latency?', time: '10:05', source: 'ocr' }]);
+    assert.equal(jitter.length, 0, 'minor OCR jitter should be deduplicated');
+
+    const different = dedup.filterNew([{ sender: 'Alice', text: 'What is the budget?', time: '10:06', source: 'ocr' }]);
+    assert.equal(different.length, 1, 'genuinely different question must not be merged');
 });

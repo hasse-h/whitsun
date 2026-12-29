@@ -3,6 +3,7 @@
 import Cocoa
 import ApplicationServices
 import Vision
+import CryptoKit
 
 struct ChatMessage: Codable {
     var sender: String
@@ -35,6 +36,7 @@ struct AppInfo: Codable {
 struct ReaderOutput: Codable {
     var trusted: Bool
     var screenRecording: Bool
+    var mode: String? // "accessibility" or "screen"
     var apps: [AppInfo]
     var windows: [WindowInfo]
     var messages: [ChatMessage]
@@ -300,9 +302,110 @@ func readingOrder(_ boxes: [TextBox]) -> [String] {
     return rows.flatMap { row in row.sorted(by: { $0.box.minX < $1.box.minX }).map { $0.text } }
 }
 
-let clockPattern = "\\b([01]?[0-9]|2[0-3])[:.][0-5][0-9]\\b"
+func extractChatPanelLines(from boxes: [TextBox]) -> [String] {
+    let specificHeadings: Set<String> = [
+        "in-call messages", "chat messages", "meeting chat",
+        "meddelanden i samtalet", "meddelanden under samtalet", "chattmeddelanden", "möteschatt",
+        "puhelun viestit", "chat-viestit", "kokouschat"
+    ]
+    let genericHeadings: Set<String> = ["chat", "chatt", "keskustelu"]
+    let composers: [String] = [
+        "send a message to everyone", "send a message",
+        "skicka ett meddelande till alla", "skicka ett meddelande",
+        "lähetä viesti kaikille", "lähetä viesti",
+        "type a message", "type a new message",
+        "skriv ett meddelande", "kirjoita viesti"
+    ]
 
-func ocrWindow(id: CGWindowID) -> OCRScan {
+    let heading = boxes
+        .filter { box in
+            guard box.box.minX >= 0.50 else { return false }
+            let lower = box.text.lowercased()
+                .replacingOccurrences(of: "\\s*[×✕x]+$", with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            if specificHeadings.contains(lower) { return box.box.midY <= 0.93 }
+            if genericHeadings.contains(lower) { return box.box.midY <= 0.90 }
+            return false
+        }
+        .sorted(by: { $0.box.midY > $1.box.midY })
+        .first
+
+    let composer = boxes
+        .filter { box in
+            guard box.box.minX >= 0.50, box.box.midY < 0.35 else { return false }
+            let lower = box.text.lowercased()
+            return composers.contains(where: { lower.contains($0) })
+        }
+        .sorted(by: { $0.box.midY < $1.box.midY })
+        .first
+
+    let leftX: CGFloat
+    let topY: CGFloat
+    let bottomY: CGFloat
+
+    if let h = heading {
+        leftX = max(0.50, h.box.minX - 0.05)
+        topY = h.box.minY
+        if let c = composer, c.box.maxY < h.box.minY {
+            bottomY = c.box.maxY
+        } else {
+            bottomY = 0.04
+        }
+    } else if let c = composer, c.box.midY < 0.30 {
+        leftX = max(0.55, c.box.minX - 0.05)
+        topY = 0.85
+        bottomY = c.box.maxY
+    } else {
+        return []
+    }
+
+    let panelBoxes = boxes.filter { $0.box.minX >= leftX && $0.box.midY < topY && $0.box.midY > bottomY }
+    return readingOrder(panelBoxes)
+}
+
+let clockPattern = "\\b([01]?[0-9]|2[0-3])[:.][0-5][0-9]\\b"
+let ocrCacheVersion = 2
+
+struct OCRCacheEntry: Codable {
+    var version: Int
+    var hash: String
+    var lines: [String]
+    var updatedAt: TimeInterval
+}
+
+func ocrCacheURL(for id: CGWindowID) -> URL {
+    return FileManager.default.temporaryDirectory.appendingPathComponent("whitsun-chat-ocr-\(id).json")
+}
+
+func loadOCRCache(for id: CGWindowID, hash: String) -> [String]? {
+    let url = ocrCacheURL(for: id)
+    guard let data = try? Data(contentsOf: url),
+          let entry = try? JSONDecoder().decode(OCRCacheEntry.self, from: data),
+          entry.version == ocrCacheVersion,
+          entry.hash == hash else { return nil }
+    return entry.lines
+}
+
+func saveOCRCache(for id: CGWindowID, hash: String, lines: [String]) {
+    let dir = FileManager.default.temporaryDirectory
+    let now = Date().timeIntervalSince1970
+    // Opportunistically clean up stale cache files older than 1 hour.
+    if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey], options: .skipsHiddenFiles) {
+        for file in files where file.lastPathComponent.hasPrefix("whitsun-chat-ocr-") && file.pathExtension == "json" {
+            if let attrs = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
+               let mtime = attrs.contentModificationDate,
+               now - mtime.timeIntervalSince1970 > 3600 {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+    let entry = OCRCacheEntry(version: ocrCacheVersion, hash: hash, lines: lines, updatedAt: now)
+    if let data = try? JSONEncoder().encode(entry) {
+        try? data.write(to: ocrCacheURL(for: id), options: .atomic)
+    }
+}
+
+func ocrWindow(id: CGWindowID, languageCorrection: Bool = false, useCache: Bool = false) -> OCRScan {
     let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("discussant-chat-\(UUID().uuidString).png")
     defer { try? FileManager.default.removeItem(at: tmpURL) }
 
@@ -328,9 +431,19 @@ func ocrWindow(id: CGWindowID) -> OCRScan {
         return OCRScan(status: "capture-failed", lines: [])
     }
 
+    var imageHash: String? = nil
+    if useCache, let imgData = try? Data(contentsOf: tmpURL) {
+        let digest = SHA256.hash(data: imgData)
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        imageHash = hex
+        if let cached = loadOCRCache(for: id, hash: hex) {
+            return OCRScan(status: cached.isEmpty ? "empty" : "ok", lines: cached)
+        }
+    }
+
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate // .fast reads the same line differently from scan to scan
-    request.usesLanguageCorrection = false
+    request.usesLanguageCorrection = languageCorrection
     do {
         try VNImageRequestHandler(url: tmpURL, options: [:]).perform([request])
     } catch {
@@ -343,18 +456,79 @@ func ocrWindow(id: CGWindowID) -> OCRScan {
         let text = top.string.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { boxes.append(TextBox(text: text, box: observation.boundingBox)) }
     }
-    // The chat panel is on the right in Meet and Teams. Use only that side when it holds message times.
-    let right = boxes.filter { $0.box.minX >= 0.55 }
-    let lines = readingOrder(right.contains(where: { matches($0.text, clockPattern) }) ? right : boxes)
+    let lines = extractChatPanelLines(from: boxes)
+    if let hex = imageHash {
+        saveOCRCache(for: id, hash: hex, lines: lines)
+    }
     return OCRScan(status: lines.isEmpty ? "empty" : "ok", lines: lines)
 }
 
 // MARK: - One scan
 
-func scan() -> ReaderOutput {
+func scanScreen(into output: inout ReaderOutput) {
+    output.mode = "screen"
+    let selfPid = ProcessInfo.processInfo.processIdentifier
+    let selfBundleId = Bundle.main.bundleIdentifier ?? ""
+
+    struct Candidate {
+        var priority: Int
+        var appName: String
+        var bundleId: String
+        var title: String
+        var platform: String
+        var windowId: CGWindowID
+    }
+    var candidates: [Candidate] = []
+
+    for app in NSWorkspace.shared.runningApplications {
+        guard app.activationPolicy == .regular else { continue }
+        let pid = app.processIdentifier
+        if pid == selfPid { continue }
+        let bundleId = app.bundleIdentifier ?? ""
+        if !selfBundleId.isEmpty && bundleId == selfBundleId { continue }
+        let appName = app.localizedName ?? bundleId
+        if appName.lowercased().contains("whitsun") || appName.lowercased().contains("discussant") { continue }
+        guard let kind = appKind(name: appName, bundleId: bundleId) else { continue }
+        let wins = serverWindows(pid: pid)
+        output.apps.append(AppInfo(name: appName, bundleId: bundleId, chromium: kind.isChromium, windowCount: wins.count))
+
+        for window in wins {
+            if let platform = detectPlatform(kind: kind, title: window.title, url: "") {
+                let isChromeMeet = platform == "meet" && bundleId.hasPrefix("com.google.Chrome")
+                let priority = isChromeMeet ? 0 : (platform == "meet" ? 1 : 2)
+                candidates.append(Candidate(priority: priority, appName: appName, bundleId: bundleId, title: window.title, platform: platform, windowId: window.id))
+            } else if (kind.isChromium || kind == .safari) && !window.title.isEmpty {
+                let isMeetCode = matches(window.title.lowercased(), "\\b[a-z]{3}-[a-z]{4}-[a-z]{3}\\b")
+                if isMeetCode {
+                    let priority = bundleId.hasPrefix("com.google.Chrome") ? 0 : 1
+                    candidates.append(Candidate(priority: priority, appName: appName, bundleId: bundleId, title: window.title, platform: "meet", windowId: window.id))
+                }
+            }
+        }
+    }
+
+    for candidate in candidates.sorted(by: { $0.priority < $1.priority }) {
+        let ocr = ocrWindow(id: candidate.windowId, languageCorrection: true, useCache: true)
+        output.windows.append(WindowInfo(app: candidate.appName, title: candidate.title, platform: candidate.platform,
+                                         ax: "unavailable", axLineCount: 0, axEnabledNow: false, ocr: ocr.status))
+        if !ocr.lines.isEmpty {
+            output.messages.append(ChatMessage(sender: "", text: "", time: "", platform: candidate.platform,
+                                               app: candidate.appName, title: candidate.title, source: "ocr", lines: ocr.lines))
+        }
+    }
+}
+
+func scan(forceScreen: Bool = false) -> ReaderOutput {
     let screenRecording = CGPreflightScreenCaptureAccess()
-    var output = ReaderOutput(trusted: AXIsProcessTrusted(), screenRecording: screenRecording, apps: [], windows: [], messages: [])
-    guard output.trusted else { return output }
+    let trusted = AXIsProcessTrusted()
+    var output = ReaderOutput(trusted: trusted, screenRecording: screenRecording, mode: nil, apps: [], windows: [], messages: [])
+    if forceScreen || !trusted {
+        if screenRecording {
+            scanScreen(into: &output)
+        }
+        return output
+    }
+    output.mode = "accessibility"
 
     // A hung app must not use up the whole scan: the default is 6 s per call.
     AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
@@ -458,7 +632,7 @@ func previewMessages(_ lines: [String]) -> [ParsedMessage] {
 }
 
 func selfTestHint(_ output: ReaderOutput) -> String {
-    if !output.trusted {
+    if !output.trusted && output.mode != "screen" {
         return "Accessibility permission is missing for the app that started this test (for example Terminal): System Settings > Privacy & Security > Accessibility."
     }
     if output.windows.isEmpty {
@@ -483,7 +657,8 @@ func printJSON<T: Encodable>(_ value: T, pretty: Bool = false) -> Bool {
     return true
 }
 
-let output = scan()
+let forceScreen = CommandLine.arguments.contains("--screen")
+let output = scan(forceScreen: forceScreen)
 if CommandLine.arguments.contains("--self-test") {
     let parsed = output.messages.flatMap { previewMessages($0.lines ?? []) }
     exit(printJSON(SelfTestReport(hint: selfTestHint(output), scan: output, parsedMessages: parsed), pretty: true) ? 0 : 1)

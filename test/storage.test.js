@@ -195,3 +195,19 @@ test('H4: legacy saved speaker_only preference without micDeviceId migrates once
     storage.updatePreference('audioMode', 'speaker_only');
     assert.equal(storage.getPreferences().audioMode, 'speaker_only');
 });
+
+test('answerChatQuestions defaults to false', () => {
+    const prefs = storage.getPreferences();
+    assert.equal(prefs.answerChatQuestions, false);
+});
+
+test('answerChatQuestions migrates legacy true to false once, then respects user choice', () => {
+    fs.writeFileSync(file('preferences.json'), JSON.stringify({ answerChatQuestions: true }));
+    const migrated = storage.getPreferences();
+    assert.equal(migrated.answerChatQuestions, false);
+    assert.equal(migrated.answerChatQuestionsMigratedToOff, true);
+
+    storage.updatePreference('answerChatQuestions', true);
+    const afterUserEnable = storage.getPreferences();
+    assert.equal(afterUserEnable.answerChatQuestions, true);
+});

@@ -209,11 +209,12 @@ export class AssistantView extends LitElement {
 
         .response-container {
             flex: 1;
+            min-height: 0;
             overflow-y: auto;
             font-size: var(--response-font-size, 15px);
             line-height: var(--line-height);
             background: var(--bg-app);
-            padding: 0 var(--space-md) var(--space-sm);
+            padding: 0 var(--space-md) var(--space-md);
             font-weight: 500;
             letter-spacing: 0.005em;
             scroll-behavior: smooth;
@@ -575,6 +576,9 @@ export class AssistantView extends LitElement {
         responses: { type: Array },
         responseMeta: { type: Array },
         chatAccessibilityMissing: { type: Boolean },
+        chatReaderMode: { type: String },
+        answerChatQuestions: { type: Boolean },
+        onToggleAnswerChatQuestions: { type: Function },
         currentResponseIndex: { type: Number },
         selectedProfile: { type: String },
         onSendText: { type: Function },
@@ -1076,7 +1080,7 @@ export class AssistantView extends LitElement {
             <link rel="stylesheet" href="assets/katex/katex.min.css" />
             ${this._renderStatusBar()}
             ${
-                this.chatAccessibilityMissing
+                this.answerChatQuestions && this.chatAccessibilityMissing
                     ? html`
                           <div
                               class="accessibility-banner"
@@ -1092,7 +1096,23 @@ export class AssistantView extends LitElement {
                               </button>
                           </div>
                       `
-                    : ''
+                    : this.chatReaderMode === 'screen'
+                      ? html`
+                            <div
+                                class="accessibility-banner screen-chat-banner"
+                                style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;margin-bottom:8px;border-radius:6px;background:rgba(59,130,246,0.10);border:1px solid rgba(59,130,246,0.30);font-size:12px;"
+                            >
+                                <span>Reading meeting chat from the screen (Accessibility unavailable). Keep the chat panel open and visible.</span>
+                                <button
+                                    class="action-btn"
+                                    style="white-space:nowrap;"
+                                    @click=${() => this.onToggleAnswerChatQuestions?.(false)}
+                                >
+                                    Turn off
+                                </button>
+                            </div>
+                        `
+                      : ''
             }
             ${this._renderQuestion(hasResponse)}
 
@@ -1132,6 +1152,14 @@ export class AssistantView extends LitElement {
                 </button>
                 <button class="action-btn" @click=${this.jumpToLatest} ?disabled=${!hasResponse} title="Jump to latest answer">Latest</button>
                 <span class="spacer"></span>
+                <button
+                    class="action-btn"
+                    @click=${() => this.onToggleAnswerChatQuestions?.(!this.answerChatQuestions)}
+                    title="Read meeting chat"
+                    aria-pressed=${String(Boolean(this.answerChatQuestions))}
+                >
+                    ${this.answerChatQuestions ? 'Chat: On' : 'Chat: Off'}
+                </button>
                 <button class="action-btn danger" @click=${this._clearMemory} title="Clear discussion memory">Reset memory</button>
             </div>
 

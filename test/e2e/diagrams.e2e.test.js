@@ -149,7 +149,7 @@ test('a streamed answer shows its headline at once and draws the diagram when it
     const inside = await page.locator('assistant-view .diagram-viewport').evaluate(box => {
         const b = box.getBoundingClientRect();
         const s = box.querySelector('svg').getBoundingClientRect();
-        return s.left >= b.left - 1 && s.right <= b.right + 1 && s.top >= b.top - 1 && s.bottom <= b.bottom + 1;
+        return s.top >= b.top - 1 && s.bottom <= b.bottom + 1 && (s.right <= b.right + 1 || box.scrollWidth > box.clientWidth);
     });
     assert.ok(inside, 'the whole diagram is visible');
     await page.locator('assistant-view .diagram').scrollIntoViewIfNeeded();
@@ -278,6 +278,75 @@ test('history draws the diagram and shows the time to the first words', async ()
     await page.locator('history-view .diagram-viewport svg').waitFor();
     assert.match(await page.locator('history-view .message-row.ai .message-meta').innerText(), /1\.4s/);
     await shot('history');
+});
+
+test('wide LR pipeline uses full answer width and scrolls above the action bar', async () => {
+    await page.evaluate(() => (document.querySelector('cheating-daddy-app').currentView = 'assistant'));
+    const wide = 'flowchart LR\n  A[Ingest] --> B[Parse] --> C[Validate] --> D[Transform] --> E[Enrich] --> F[Store] --> G[Publish]';
+    await send('new-response', answerWith(wide));
+    const svg = page.locator('assistant-view .diagram-viewport svg');
+    await svg.waitFor();
+    const metrics = await page.evaluate(() => {
+        const av = document.querySelector('cheating-daddy-app').shadowRoot.querySelector('assistant-view').shadowRoot;
+        const container = av.querySelector('#responseContainer');
+        container.scrollTop = container.scrollHeight;
+        const svgRect = av.querySelector('.diagram-viewport svg').getBoundingClientRect();
+        const boxRect = av.querySelector('.diagram').getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+        const style = getComputedStyle(container);
+        const contentWidth = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return { svgWidth: svgRect.width, contentWidth, boxBottom: boxRect.bottom, containerBottom: containerRect.bottom };
+    });
+    assert.ok(metrics.svgWidth >= metrics.contentWidth * 0.85, `svgWidth ${metrics.svgWidth} < 85% of ${metrics.contentWidth}`);
+    assert.ok(metrics.boxBottom <= metrics.containerBottom + 1, `diagram bottom ${metrics.boxBottom} > container bottom ${metrics.containerBottom}`);
+});
+
+test('wide 14-node RAG diagram keeps readable labels (>= 11px), scrolls horizontally, and ends above action bar', async () => {
+    await page.evaluate(() => (document.querySelector('cheating-daddy-app').currentView = 'assistant'));
+    const rag = `flowchart LR
+    subgraph offline["Offline indexing"]
+        d1["Docs"] --> d2["Chunker"] --> d3["Embedder"] --> d4["Vector DB"]
+        d2 --> d5["BM25 Index"] --> d6["Metadata Store"]
+    end
+    subgraph online["Online query path"]
+        q1["User Query"] --> q2["Query Rewrite"] --> q3["Dense Search"] --> q4["RRF Fusion"] --> q5["Cross-Encoder"] --> q6["Prompt Builder"] --> q7["LLM"] --> q8["Answer"]
+    end
+    d4 -.-> q3`;
+    await send('new-response', answerWith(rag));
+    const svg = page.locator('assistant-view .diagram-viewport svg');
+    await svg.waitFor();
+    const metrics = await page.evaluate(() => {
+        const av = document.querySelector('cheating-daddy-app').shadowRoot.querySelector('assistant-view').shadowRoot;
+        const container = av.querySelector('#responseContainer');
+        container.scrollTop = container.scrollHeight;
+        const vp = av.querySelector('.diagram-viewport');
+        const boxRect = av.querySelector('.diagram').getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+        const labels = [...vp.querySelectorAll('svg .nodeLabel')];
+        const minLabelHeight = Math.min(...labels.map(el => el.getBoundingClientRect().height).filter(h => h > 0));
+        return {
+            minLabelHeight,
+            scrollWidth: vp.scrollWidth,
+            clientWidth: vp.clientWidth,
+            boxBottom: boxRect.bottom,
+            containerBottom: containerRect.bottom,
+        };
+    });
+    assert.ok(metrics.minLabelHeight >= 11, `minLabelHeight ${metrics.minLabelHeight} < 11`);
+    assert.ok(metrics.scrollWidth > metrics.clientWidth, `expected horizontal scroll (${metrics.scrollWidth} <= ${metrics.clientWidth})`);
+    assert.ok(metrics.boxBottom <= metrics.containerBottom + 1, `diagram bottom ${metrics.boxBottom} > container bottom ${metrics.containerBottom}`);
+});
+
+test('long bold headline is shown in full without ellipsis and wraps', async () => {
+    const headline = 'I left to take on larger technical ownership and growth opportunities, because I had reached a ceiling in my previous role.';
+    await send('new-response', `**${headline}**\n\nHere is the context.`);
+    const strong = page.locator('assistant-view #responseContainer strong').first();
+    await strong.waitFor();
+    const text = (await strong.innerText()).trim();
+    assert.equal(text, headline);
+    assert.ok(!text.includes('…'), 'headline should not be truncated with ellipsis');
+    const box = await strong.boundingBox();
+    assert.ok(box && box.height > 30, `expected wrapped headline height > 30, got ${box && box.height}`);
 });
 
 test('no page or CSP errors', () => assert.deepEqual(errors, []));

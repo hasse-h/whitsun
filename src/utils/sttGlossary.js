@@ -135,6 +135,9 @@ const TECH_CONTEXT_RE =
 // or ordinary words ("splayed", "Colbert", split "info ce") only in unambiguous technical contexts.
 const ASR_TERM_RULES = [
     [/\binfo\s+(?:and|n)?\s*ce\b/gi, (match, offset, text) => (TECH_CONTEXT_RE.test(text) ? 'InfoNCE' : match)],
+    [/\bin\s+phone\s+cell\b/gi, 'InfoNCE'],
+    [/\binfluence\s+(loss|objective)\b/gi, 'InfoNCE $1'],
+    [/\b(contrastive|nce)\s+influence\b/gi, '$1 InfoNCE'],
     [/\binfonce\b/gi, 'InfoNCE'],
     [/\bn\s*d\s*c\s*g\b/gi, 'NDCG'],
     [/\bnd\s*cg\b/gi, 'NDCG'],

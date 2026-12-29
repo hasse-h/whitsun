@@ -28,7 +28,8 @@ const DEFAULT_PREFERENCES = {
     selectedScreenshotInterval: '5',
     selectedImageQuality: 'medium',
     advancedMode: false,
-    answerChatQuestions: true,
+    answerChatQuestions: false,
+    answerChatQuestionsMigratedToOff: true,
     preventDisplaySleep: true, // keep the display awake during a live session
     audioMode: 'both', // hear the other party and the user, so answers fit what the user has already said
     micDeviceId: 'default', // 'default' follows the system microphone, also when it changes during a session
@@ -265,6 +266,12 @@ function getPreferences() {
     if (saved.audioMode === 'speaker_only' && !Object.prototype.hasOwnProperty.call(saved, 'micDeviceId') && !saved.audioModeMigratedToBoth) {
         merged.audioMode = 'both';
         merged.audioModeMigratedToBoth = true;
+        writeJsonFile(filePath, merged);
+    }
+    // One-time migration: turn off screen/chat reading by default for existing installs.
+    if (!saved.answerChatQuestionsMigratedToOff) {
+        merged.answerChatQuestions = false;
+        merged.answerChatQuestionsMigratedToOff = true;
         writeJsonFile(filePath, merged);
     }
     return merged;

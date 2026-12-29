@@ -81,9 +81,8 @@
         out = out.replace(/\$\$([\s\S]+?)\$\$/g, (m, e) => stash(e, true, m));
         out = out.replace(/\\\[([\s\S]+?)\\\]/g, (m, e) => stash(e, true, m));
         out = out.replace(/\\\(([\s\S]+?)\\\)/g, (m, e) => stash(e, false, m));
-        // Inline $...$: avoid matching plain currency like $50 or $100K
+        // Inline $...$: avoid matching plain currency like $50 or $100K (currency has no closing $)
         out = out.replace(/(^|[^\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g, (m, pre, expr) => {
-            if (/^[\d,]+(?:\.\d+)?[kKmMbB]?$/.test(expr.trim())) return m;
             return pre + stash(expr, false, m.slice(pre.length));
         });
         out = out.replace(/DISCUSSANTCODEPLACEHOLDER(\d+)END/g, (_, i) => codeStash[Number(i)]);

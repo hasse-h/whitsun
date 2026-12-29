@@ -335,6 +335,38 @@ function setupGeneralIpcHandlers() {
         }
     });
 
+    ipcMain.handle('capture-screen-native', async event => {
+        if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+            return { success: false, error: 'Unauthorized IPC sender' };
+        }
+        if (process.platform !== 'darwin') {
+            return { success: false, error: 'Native screen capture fallback is only supported on macOS' };
+        }
+        const os = require('os');
+        const path = require('path');
+        const fs = require('fs');
+        const { execFile } = require('child_process');
+        const tmpPath = path.join(os.tmpdir(), `whitsun-screen-${Date.now()}-${Math.random().toString(36).slice(2)}.png`);
+        try {
+            await new Promise((resolve, reject) => {
+                execFile('/usr/sbin/screencapture', ['-x', '-t', 'png', tmpPath], { timeout: 10000 }, err => {
+                    if (err) reject(err);
+                    else resolve();
+                });
+            });
+            const buf = await fs.promises.readFile(tmpPath);
+            if (!buf || buf.length === 0) {
+                return { success: false, error: 'screencapture produced empty file' };
+            }
+            return { success: true, dataUrl: `data:image/png;base64,${buf.toString('base64')}` };
+        } catch (error) {
+            console.error('Native screen capture fallback failed:', error);
+            return { success: false, error: error.message };
+        } finally {
+            fs.promises.unlink(tmpPath).catch(() => {});
+        }
+    });
+
     let termExplainer = null;
     ipcMain.handle('term:explain', async (event, payload) => {
         try {

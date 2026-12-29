@@ -63,3 +63,29 @@ test('preload: unsubscribing forgets the listener, so closed views are not kept 
     api.removeListener('update-status', listener);
     assert.equal(removed.mock.callCount(), 0);
 });
+
+test('every ipc.invoke channel used in src/ is in preload INVOKE_CHANNELS', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'preload.js'), 'utf8');
+    const block = preloadSrc.match(/const INVOKE_CHANNELS = new Set\(\[([\s\S]*?)\]\);/);
+    assert.ok(block, 'INVOKE_CHANNELS not found in src/preload.js');
+    const allowed = new Set([...block[1].matchAll(/'([^']+)'/g)].map(m => m[1]));
+
+    const srcDir = path.join(__dirname, '..', 'src');
+    const files = [];
+    (function walk(dir) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(full);
+            else if (entry.name.endsWith('.js') && entry.name !== 'preload.js') files.push(full);
+        }
+    })(srcDir);
+
+    for (const file of files) {
+        const text = fs.readFileSync(file, 'utf8');
+        for (const m of text.matchAll(/\b(?:ipc|ipcRenderer|api)\.invoke\(\s*['"]([^'"]+)['"]/g)) {
+            assert.ok(allowed.has(m[1]), `${path.relative(srcDir, file)} invokes '${m[1]}' which is missing from preload INVOKE_CHANNELS`);
+        }
+    }
+});
