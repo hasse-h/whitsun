@@ -316,6 +316,7 @@ export class CheatingDaddyApp extends LitElement {
         responses: { type: Array },
         responseMeta: { type: Array },
         chatAccessibilityMissing: { type: Boolean },
+        chatReaderMode: { type: String },
         currentResponseIndex: { type: Number },
         selectedScreenshotInterval: { type: String },
         selectedImageQuality: { type: String },
@@ -401,7 +402,8 @@ export class CheatingDaddyApp extends LitElement {
                     else this._pendingQuestionMeta = meta;
                 }),
                 api.on('chat-accessibility-status', (_, status) => {
-                    this.chatAccessibilityMissing = status ? !status.trusted : false;
+                    this.chatReaderMode = status?.mode || '';
+                    this.chatAccessibilityMissing = status ? !status.trusted && status.mode !== 'screen' : false;
                 }),
                 api.on('new-response', (_, response, meta) => this.addNewResponse(response, meta)),
                 api.on('update-response', (_, response) => this.updateCurrentResponse(response)),
@@ -717,6 +719,7 @@ export class CheatingDaddyApp extends LitElement {
                         .responses=${this.responses}
                         .responseMeta=${this.responseMeta}
                         .chatAccessibilityMissing=${this.chatAccessibilityMissing}
+                        .chatReaderMode=${this.chatReaderMode}
                         .currentResponseIndex=${this.currentResponseIndex}
                         .selectedProfile=${this.selectedProfile}
                         .statusText=${this.statusText}

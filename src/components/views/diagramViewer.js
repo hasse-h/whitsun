@@ -174,12 +174,9 @@ function createViewport({ svg, size }, { fitHeight = false, maxZoom = 1 } = {}) 
         touched = false;
         if (!box.clientWidth) return;
         if (fitHeight) {
-            // As tall as the diagram needs at this width, capped to ~68% of #responseContainer so it doesn't trap the answer area.
+            // As tall as the diagram needs at this width so it is never shrunk to fit a height cap; let #responseContainer scroll.
             const natural = size.height * Math.min(maxZoom, box.clientWidth / size.width);
-            const container = box.closest('#responseContainer');
-            const cap = container && container.clientHeight ? Math.round(container.clientHeight * 0.68) : Math.round(window.innerHeight * 0.56);
-            const minH = Math.min(200, cap);
-            box.style.height = `${Math.round(Math.min(Math.max(natural + 16, minH), cap))}px`;
+            box.style.height = `${Math.round(Math.max(natural + 16, 120))}px`;
         }
         apply(lib().fitView(size, { width: box.clientWidth, height: box.clientHeight }, maxZoom));
     };

@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const INVOKE_CHANNELS = new Set([
+    'capture-screen-native',
     'close-session',
     'diagram:repair',
     'diagram:save',

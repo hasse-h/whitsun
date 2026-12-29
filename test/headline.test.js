@@ -14,40 +14,15 @@ test('a headline of at most 20 words is unchanged', () => {
     assert.equal(capHeadline(undefined), undefined);
 });
 
-test('a headline of 21 words or more is cut to at most 20, and the rest of the answer is untouched', () => {
-    for (const words of [21, 22, 40, 200]) {
-        const out = capHeadline(`**${n(words)}**${REST}`);
-        assert.ok(count(headlineOf(out)) <= MAX_HEADLINE_WORDS);
-        assert.ok(out.endsWith(`…**${REST}`), out);
+test('a headline of any length is returned unchanged without ellipsis', () => {
+    for (const words of [1, 20, 21, 22, 40, 200]) {
+        const answer = `**${n(words)}**${REST}`;
+        assert.equal(capHeadline(answer), answer);
+        assert.ok(!capHeadline(answer).includes('…'));
     }
-    assert.match(capHeadline(`**${n(21)}** One more sentence.${REST}`), /…\*\* One more sentence\.\n\n---/);
-    assert.match(capHeadline(`# **${n(30)}**`), /^# \*\*word1 .*…\*\*$/);
-});
-
-test('the cut ends at a clause when it can, never on a dangling word or inside a formula', () => {
     const clause = '**I would use a two-stage ranker with a cheap first pass, because the heavy model is far too slow to score every single item.**';
-    assert.equal(capHeadline(clause), '**I would use a two-stage ranker with a cheap first pass…**');
-    assert.equal(headlineOf(capHeadline(`**${n(18)} because the ${n(5)}**`)), `${n(18)}…`);
-    assert.equal(headlineOf(capHeadline(`**${n(17)} $a + b + c$ ${n(5)}**`)), `${n(17)}…`);
-});
-
-test('a short bold opening limits its first sentence only', () => {
-    const answer = `**Yes**, ${n(25)}. A second sentence stays.${REST}`;
-    const out = capHeadline(answer);
-    assert.ok(out.startsWith('**Yes**, word1 '));
-    assert.ok(count(out.split('…')[0]) <= 20);
-    assert.ok(out.endsWith(`… A second sentence stays.${REST}`));
-    assert.equal(capHeadline(`**Yes**, because it fits. ${n(30)}`), `**Yes**, because it fits. ${n(30)}`);
-});
-
-test('while streaming, the shortened headline does not change as more text arrives', () => {
-    const answer = `**${n(12)}, ${n(20)}**${REST}`;
-    const shown = new Set();
-    for (let i = 1; i <= answer.length; i++) {
-        const out = capHeadline(answer.slice(0, i));
-        if (out.includes('…')) shown.add(headlineOf(out));
-    }
-    assert.equal(shown.size, 1);
+    assert.equal(capHeadline(clause), clause);
+    assert.equal(capHeadline(`**Yes**, ${n(25)}. A second sentence stays.${REST}`), `**Yes**, ${n(25)}. A second sentence stays.${REST}`);
 });
 
 test('only profiles with a headline are limited, and the prompt tells the model to count', () => {

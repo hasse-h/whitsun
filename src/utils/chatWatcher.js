@@ -35,11 +35,11 @@ const READER_TIMEOUT_MS = 10000;
 const readerError = (code, message) => ({ error: { code, message } });
 
 // Resolves the reader's JSON, or { error: { code, message } }. Never rejects. Aborting `signal` kills the reader process.
-function defaultRunReader({ binaryPath, jxaPath, timeoutMs = READER_TIMEOUT_MS, signal, fsImpl = fs, execFileImpl = execFile }) {
+function defaultRunReader({ binaryPath, jxaPath, source = 'auto', timeoutMs = READER_TIMEOUT_MS, signal, fsImpl = fs, execFileImpl = execFile }) {
     return new Promise(resolve => {
         const useBinary = fsImpl.existsSync(binaryPath);
         const cmd = useBinary ? binaryPath : '/usr/bin/osascript';
-        const args = useBinary ? [] : ['-l', 'JavaScript', jxaPath];
+        const args = useBinary ? (source === 'screen' ? ['--screen'] : []) : ['-l', 'JavaScript', jxaPath];
 
         if (!useBinary && !fsImpl.existsSync(jxaPath)) {
             resolve(readerError('reader-missing', `no reader at ${binaryPath} or ${jxaPath}`));
@@ -65,12 +65,20 @@ function defaultRunReader({ binaryPath, jxaPath, timeoutMs = READER_TIMEOUT_MS, 
     });
 }
 
+function isScreenMode(payload, source = 'auto') {
+    if (!payload || typeof payload !== 'object' || payload.error) return false;
+    if (source === 'accessibility') return false;
+    if (source === 'screen') return Boolean(payload.screenRecording);
+    return !payload.trusted && Boolean(payload.screenRecording);
+}
+
 // Why a scan gave no chat messages, as { reason, message }; null when messages were read.
 // Messages name apps and counts only: window titles and chat text stay out of the logs.
-function explainScan(payload, messageCount) {
+function explainScan(payload, messageCount, source = 'auto') {
     if (!payload || typeof payload !== 'object') return { reason: 'reader-failed', message: 'the chat reader returned nothing' };
     if (payload.error) return { reason: payload.error.code, message: `the chat reader failed: ${payload.error.message}` };
-    if (!payload.trusted) return { reason: 'no-accessibility-permission', message: 'Accessibility permission is missing' };
+    const screenMode = isScreenMode(payload, source);
+    if (!payload.trusted && !screenMode) return { reason: 'no-accessibility-permission', message: 'Accessibility permission is missing' };
     if (messageCount > 0) return null;
 
     const windows = Array.isArray(payload.windows) ? payload.windows : [];
@@ -82,6 +90,12 @@ function explainScan(payload, messageCount) {
         };
     }
     const states = windows.map(w => `${w.app}: accessibility ${w.ax || 'unknown'}, OCR ${w.ocr || 'not used'}`).join('; ');
+    if (screenMode && windows.some(w => w.ocr === 'ok' || w.ocr === 'empty')) {
+        return {
+            reason: 'no-chat-messages',
+            message: `Reading chat from screen (Accessibility unavailable), but the chat panel is not visible on screen - open the meeting chat panel (${states})`,
+        };
+    }
     if (windows.some(w => w.ax === 'ok' || w.ocr === 'ok')) {
         return { reason: 'no-chat-messages', message: `the meeting window was read but shows no chat messages (is the chat panel open?) - ${states}` };
     }
@@ -138,13 +152,14 @@ function createChatWatcher({
     onDiagnostic = ({ reason, message }) => console.warn(`Meeting chat: ${message} [${reason}]`),
     diagnosticRepeatMs = 60000,
     isPaused = () => false,
+    getSource = () => 'auto',
     resolveReader = defaultResolveReader,
     now = Date.now,
 } = {}) {
     let timer = null;
     let debounceTimer = null;
     let inFlight = false;
-    let lastTrusted = null;
+    let lastStatusKey = null;
     let pendingMessages = [];
     let startedAt = 0;
     let firstScan = true;
@@ -153,7 +168,7 @@ function createChatWatcher({
     const seededWindows = new Set();
     const diagnostics = createDiagnosticLimiter(onDiagnostic, { repeatMs: diagnosticRepeatMs, now });
 
-    const executeRead = readOnce || (signal => defaultRunReader({ ...resolveReader(), signal }));
+    const executeRead = readOnce || ((signal, source) => defaultRunReader({ ...resolveReader(), source, signal }));
 
     function flushPending() {
         clearTimeout(debounceTimer);
@@ -198,12 +213,25 @@ function createChatWatcher({
     }
 
     function handleScan(payload) {
+        const source = getSource() || 'auto';
         const usable = payload && typeof payload === 'object' && !payload.error;
-        if (usable && lastTrusted !== Boolean(payload.trusted)) {
-            lastTrusted = Boolean(payload.trusted);
-            onAccessibilityStatus({ trusted: lastTrusted });
+        const screenMode = usable && isScreenMode(payload, source);
+        const mode = screenMode ? 'screen' : payload?.trusted ? 'accessibility' : 'none';
+        if (usable) {
+            const statusKey = `${Boolean(payload.trusted)}|${mode}|${Boolean(payload.screenRecording)}`;
+            if (lastStatusKey !== statusKey) {
+                lastStatusKey = statusKey;
+                if (screenMode) {
+                    onDiagnostic({ reason: 'screen-mode', message: 'Reading chat from screen (Accessibility unavailable)' });
+                }
+                onAccessibilityStatus({
+                    trusted: Boolean(payload.trusted),
+                    mode,
+                    screenRecording: Boolean(payload.screenRecording),
+                });
+            }
         }
-        if (!usable || !payload.trusted) return diagnostics.note(explainScan(payload, 0));
+        if (!usable || (!payload.trusted && !screenMode)) return diagnostics.note(explainScan(payload, 0, source));
 
         const groups = groupByWindow(payload);
         let count = 0;
@@ -222,7 +250,7 @@ function createChatWatcher({
             const onlyRecent = isNewWindow || candidates.length > CHAT_BURST;
             fresh.push(...(onlyRecent ? candidates.filter(m => sentSince(m, startedAt, now())) : candidates));
         }
-        diagnostics.note(explainScan(payload, count));
+        diagnostics.note(explainScan(payload, count, source));
         scheduleDispatch(fresh);
     }
 
@@ -231,7 +259,7 @@ function createChatWatcher({
         const current = run;
         inFlight = true;
         try {
-            const payload = await executeRead(current.signal);
+            const payload = await executeRead(current.signal, getSource() || 'auto');
             if (run === current) handleScan(payload);
         } catch (error) {
             if (run === current) diagnostics.note({ reason: 'scan-failed', message: `scanning the chat failed: ${error.message}` });
@@ -249,7 +277,7 @@ function createChatWatcher({
         timer = null;
         debounceTimer = null;
         inFlight = false;
-        lastTrusted = null;
+        lastStatusKey = null;
         firstScan = true;
         pendingMessages = [];
         dedup.clear();

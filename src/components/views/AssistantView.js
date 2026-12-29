@@ -209,11 +209,12 @@ export class AssistantView extends LitElement {
 
         .response-container {
             flex: 1;
+            min-height: 0;
             overflow-y: auto;
             font-size: var(--response-font-size, 15px);
             line-height: var(--line-height);
             background: var(--bg-app);
-            padding: 0 var(--space-md) var(--space-sm);
+            padding: 0 var(--space-md) var(--space-md);
             font-weight: 500;
             letter-spacing: 0.005em;
             scroll-behavior: smooth;
@@ -575,6 +576,7 @@ export class AssistantView extends LitElement {
         responses: { type: Array },
         responseMeta: { type: Array },
         chatAccessibilityMissing: { type: Boolean },
+        chatReaderMode: { type: String },
         currentResponseIndex: { type: Number },
         selectedProfile: { type: String },
         onSendText: { type: Function },
@@ -1092,7 +1094,16 @@ export class AssistantView extends LitElement {
                               </button>
                           </div>
                       `
-                    : ''
+                    : this.chatReaderMode === 'screen'
+                      ? html`
+                            <div
+                                class="accessibility-banner screen-chat-banner"
+                                style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;margin-bottom:8px;border-radius:6px;background:rgba(59,130,246,0.10);border:1px solid rgba(59,130,246,0.30);font-size:12px;"
+                            >
+                                <span>Reading meeting chat from the screen (Accessibility unavailable). Keep the chat panel open and visible.</span>
+                            </div>
+                        `
+                      : ''
             }
             ${this._renderQuestion(hasResponse)}
 

@@ -613,44 +613,80 @@ async function captureManualScreenshot(imageQuality = null) {
     const quality = imageQuality || currentImageQuality;
 
     let stream;
+    let fallbackDataUrl = null;
     try {
         stream = await ensureScreenStream();
     } catch (err) {
-        console.error('Screen capture was not allowed:', err);
-        cheatingDaddy.setStatus('Screen capture not allowed');
-        return;
+        const errName = err?.name || 'Error';
+        const errMsg = err?.message || String(err);
+        console.error(`Screen capture failed (${errName}): ${errMsg}`, err);
+        try {
+            const nativeRes = await ipc.invoke('capture-screen-native');
+            if (nativeRes?.success && nativeRes.dataUrl) {
+                fallbackDataUrl = nativeRes.dataUrl;
+            } else {
+                cheatingDaddy.setStatus(`Screen capture failed (${errName})`);
+                return;
+            }
+        } catch (fallbackErr) {
+            console.error('Native screen capture fallback failed:', fallbackErr);
+            cheatingDaddy.setStatus(`Screen capture failed (${errName})`);
+            return;
+        }
     }
 
-    // Lazy init of video element
-    if (!hiddenVideo) {
-        hiddenVideo = document.createElement('video');
-        hiddenVideo.srcObject = stream;
-        hiddenVideo.muted = true;
-        hiddenVideo.playsInline = true;
-        await hiddenVideo.play();
+    let srcW;
+    let srcH;
+    let drawSource;
 
-        await new Promise(resolve => {
-            if (hiddenVideo.readyState >= 2) return resolve();
-            hiddenVideo.onloadedmetadata = () => resolve();
+    if (fallbackDataUrl) {
+        const img = await new Promise((resolve, reject) => {
+            const i = new Image();
+            i.onload = () => resolve(i);
+            i.onerror = () => reject(new Error('Failed to decode native screenshot'));
+            i.src = fallbackDataUrl;
         });
+        srcW = img.naturalWidth;
+        srcH = img.naturalHeight;
+        drawSource = img;
+        if (!offscreenCanvas) {
+            offscreenCanvas = document.createElement('canvas');
+            offscreenContext = offscreenCanvas.getContext('2d');
+        }
+    } else {
+        // Lazy init of video element
+        if (!hiddenVideo) {
+            hiddenVideo = document.createElement('video');
+            hiddenVideo.srcObject = stream;
+            hiddenVideo.muted = true;
+            hiddenVideo.playsInline = true;
+            await hiddenVideo.play();
 
-        // Lazy init of canvas based on video dimensions
-        offscreenCanvas = document.createElement('canvas');
-        offscreenCanvas.width = hiddenVideo.videoWidth;
-        offscreenCanvas.height = hiddenVideo.videoHeight;
-        offscreenContext = offscreenCanvas.getContext('2d');
-    }
+            await new Promise(resolve => {
+                if (hiddenVideo.readyState >= 2) return resolve();
+                hiddenVideo.onloadedmetadata = () => resolve();
+            });
 
-    // Check if video is ready
-    if (hiddenVideo.readyState < 2) {
-        console.warn('Video not ready yet, skipping screenshot');
-        return;
+            // Lazy init of canvas based on video dimensions
+            offscreenCanvas = document.createElement('canvas');
+            offscreenCanvas.width = hiddenVideo.videoWidth;
+            offscreenCanvas.height = hiddenVideo.videoHeight;
+            offscreenContext = offscreenCanvas.getContext('2d');
+        }
+
+        // Check if video is ready
+        if (hiddenVideo.readyState < 2) {
+            console.warn('Video not ready yet, skipping screenshot');
+            return;
+        }
+
+        srcW = hiddenVideo.videoWidth;
+        srcH = hiddenVideo.videoHeight;
+        drawSource = hiddenVideo;
     }
 
     // Downscale to max 1280px wide for faster transfer — vision models don't need 4K
     const MAX_WIDTH = 1280;
-    const srcW = hiddenVideo.videoWidth;
-    const srcH = hiddenVideo.videoHeight;
     let destW = srcW;
     let destH = srcH;
     if (srcW > MAX_WIDTH) {
@@ -659,7 +695,7 @@ async function captureManualScreenshot(imageQuality = null) {
     }
     offscreenCanvas.width = destW;
     offscreenCanvas.height = destH;
-    offscreenContext.drawImage(hiddenVideo, 0, 0, destW, destH);
+    offscreenContext.drawImage(drawSource, 0, 0, destW, destH);
 
     let qualityValue;
     switch (quality) {

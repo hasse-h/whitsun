@@ -280,4 +280,37 @@ test('history draws the diagram and shows the time to the first words', async ()
     await shot('history');
 });
 
+test('wide LR pipeline uses full answer width and scrolls above the action bar', async () => {
+    await page.evaluate(() => (document.querySelector('cheating-daddy-app').currentView = 'assistant'));
+    const wide = 'flowchart LR\n  A[Ingest] --> B[Parse] --> C[Validate] --> D[Transform] --> E[Enrich] --> F[Store] --> G[Publish]';
+    await send('new-response', answerWith(wide));
+    const svg = page.locator('assistant-view .diagram-viewport svg');
+    await svg.waitFor();
+    const metrics = await page.evaluate(() => {
+        const av = document.querySelector('cheating-daddy-app').shadowRoot.querySelector('assistant-view').shadowRoot;
+        const container = av.querySelector('#responseContainer');
+        container.scrollTop = container.scrollHeight;
+        const svgRect = av.querySelector('.diagram-viewport svg').getBoundingClientRect();
+        const boxRect = av.querySelector('.diagram').getBoundingClientRect();
+        const containerRect = container.getBoundingClientRect();
+        const style = getComputedStyle(container);
+        const contentWidth = container.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return { svgWidth: svgRect.width, contentWidth, boxBottom: boxRect.bottom, containerBottom: containerRect.bottom };
+    });
+    assert.ok(metrics.svgWidth >= metrics.contentWidth * 0.85, `svgWidth ${metrics.svgWidth} < 85% of ${metrics.contentWidth}`);
+    assert.ok(metrics.boxBottom <= metrics.containerBottom + 1, `diagram bottom ${metrics.boxBottom} > container bottom ${metrics.containerBottom}`);
+});
+
+test('long bold headline is shown in full without ellipsis and wraps', async () => {
+    const headline = 'I left to take on larger technical ownership and growth opportunities, because I had reached a ceiling in my previous role.';
+    await send('new-response', `**${headline}**\n\nHere is the context.`);
+    const strong = page.locator('assistant-view #responseContainer strong').first();
+    await strong.waitFor();
+    const text = (await strong.innerText()).trim();
+    assert.equal(text, headline);
+    assert.ok(!text.includes('…'), 'headline should not be truncated with ellipsis');
+    const box = await strong.boundingBox();
+    assert.ok(box && box.height > 30, `expected wrapped headline height > 30, got ${box && box.height}`);
+});
+
 test('no page or CSP errors', () => assert.deepEqual(errors, []));

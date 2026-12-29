@@ -56,7 +56,10 @@ function createWindow(sendToRenderer, geminiSessionRef) {
                 .getSources({ types: ['screen'] })
                 .then(sources => {
                     // No screen source (permission denied or headless): deny instead of passing undefined.
-                    if (!sources.length) return callback({});
+                    if (!sources.length) {
+                        console.error('Screen source lookup returned no screen sources');
+                        return callback({});
+                    }
                     // Loopback only when audio was asked for: screenshot-only requests stay video-only.
                     callback(request.audioRequested ? { video: sources[0], audio: 'loopback' } : { video: sources[0] });
                 })
@@ -65,7 +68,7 @@ function createWindow(sendToRenderer, geminiSessionRef) {
                     callback({});
                 });
         },
-        { useSystemPicker: true }
+        { useSystemPicker: false }
     );
 
     const { webContents } = mainWindow;

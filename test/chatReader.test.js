@@ -328,3 +328,119 @@ test('JXA reader: Chromium accessibility is switched on once, then the page is r
     assert.equal(parseReaderOutput(out).length, 3);
     assert.ok(!out.messages[0].lines.includes('Bookmarks'));
 });
+
+test('screen fallback: OCR Meet-style lines parse and deduplicate across jitter and scrolling', () => {
+    const parsed = parseReaderOutput({
+        messages: [
+            {
+                platform: 'meet',
+                app: 'Google Chrome',
+                title: 'Meet - abc-defg-hij',
+                source: 'ocr',
+                lines: ['Alice Smith 14:22', 'Can you share the slides?', 'Bob 14:23', 'Yes, one second.'],
+            },
+        ],
+    });
+    assert.equal(parsed.length, 2);
+    assert.deepEqual(
+        parsed.map(m => ({ sender: m.sender, time: m.time, text: m.text })),
+        [
+            { sender: 'Alice Smith', time: '14:22', text: 'Can you share the slides?' },
+            { sender: 'Bob', time: '14:23', text: 'Yes, one second.' },
+        ]
+    );
+
+    const dedup = createDeduplicator();
+    dedup.seed(parsed, 1000);
+    // OCR punctuation jitter + scrolling keeps old message suppressed and only surfaces new ones.
+    const next = parseReaderOutput({
+        messages: [
+            {
+                platform: 'meet',
+                app: 'Google Chrome',
+                source: 'ocr',
+                lines: ['Alice Smith 14:22', 'Can you share the slides', 'Bob 14:23', 'Yes one second', 'Carol 14:24', 'What about the budget?'],
+            },
+        ],
+    });
+    const fresh = dedup.filterNew(next, { now: 2000 });
+    assert.deepEqual(
+        fresh.map(m => m.text),
+        ['What about the budget?']
+    );
+});
+
+test('screen fallback: watcher processes screen scan when Accessibility is unavailable and Screen Recording is granted', async () => {
+    const statuses = [];
+    const seen = [];
+    const problems = [];
+    let currentSource = 'auto';
+    let payload = {
+        trusted: false,
+        screenRecording: true,
+        mode: 'screen',
+        windows: [{ app: 'Google Chrome', title: 'Meet - abc-defg-hij', platform: 'meet', ax: 'unavailable', ocr: 'ok' }],
+        messages: [{ platform: 'meet', app: 'Google Chrome', title: 'Meet - abc-defg-hij', source: 'ocr', lines: ['Alice 10:00', 'Initial message'] }],
+    };
+
+    const watcher = createChatWatcher({
+        debounceMs: 0,
+        getSource: () => currentSource,
+        readOnce: () => Promise.resolve(payload),
+        onMessage: m => seen.push(m.text),
+        onAccessibilityStatus: s => statuses.push(s),
+        onDiagnostic: p => problems.push(p),
+    });
+
+    watcher.start();
+    await watcher.pollOnce();
+    assert.deepEqual(seen, [], 'seeded messages on first scan are not answered');
+    assert.deepEqual(statuses[0], { trusted: false, mode: 'screen', screenRecording: true });
+    assert.ok(problems.some(p => p.reason === 'screen-mode' && /Reading chat from screen/.test(p.message)));
+
+    payload = {
+        ...payload,
+        messages: [{ platform: 'meet', app: 'Google Chrome', title: 'Meet - abc-defg-hij', source: 'ocr', lines: ['Alice 10:00', 'Initial message', 'Bob 10:01', 'New question?'] }],
+    };
+    await watcher.pollOnce();
+    assert.deepEqual(seen, ['New question?']);
+
+    // When source preference is 'accessibility', screen fallback is not used.
+    currentSource = 'accessibility';
+    payload = {
+        ...payload,
+        messages: [{ platform: 'meet', app: 'Google Chrome', title: 'Meet - abc-defg-hij', source: 'ocr', lines: ['Bob 10:02', 'Should be ignored?'] }],
+    };
+    await watcher.pollOnce();
+    assert.deepEqual(seen, ['New question?']);
+    watcher.stop();
+});
+
+test('screen fallback: trusted=false without Screen Recording is not processed, and --screen is passed when source=screen', async () => {
+    const seen = [];
+    const problems = [];
+    const watcher = createChatWatcher({
+        debounceMs: 0,
+        readOnce: () => Promise.resolve({ trusted: false, screenRecording: false, windows: [], messages: [] }),
+        onMessage: m => seen.push(m.text),
+        onDiagnostic: p => problems.push(p),
+    });
+    watcher.start();
+    await watcher.pollOnce();
+    assert.deepEqual(seen, []);
+    assert.equal(problems[0]?.reason, 'no-accessibility-permission');
+    watcher.stop();
+
+    let capturedArgs = null;
+    await defaultRunReader({
+        binaryPath: '/reader',
+        jxaPath: '/jxa',
+        source: 'screen',
+        fsImpl: { existsSync: () => true },
+        execFileImpl: (cmd, args, opts, done) => {
+            capturedArgs = args;
+            done(null, '{"trusted":false,"screenRecording":true,"mode":"screen","windows":[],"messages":[]}\n', '');
+        },
+    });
+    assert.deepEqual(capturedArgs, ['--screen']);
+});

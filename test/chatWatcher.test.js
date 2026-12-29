@@ -99,7 +99,7 @@ test('chatWatcher: seeds pre-session baseline messages and dispatches only new e
     watcher.start();
     await new Promise(r => setTimeout(r, 20));
     assert.equal(dispatched.length, 0);
-    assert.deepEqual(statuses, [{ trusted: true }]);
+    assert.deepEqual(statuses, [{ trusted: true, mode: 'accessibility', screenRecording: false }]);
 
     await watcher.pollOnce();
     watcher.stop();
@@ -125,7 +125,7 @@ test('chatWatcher: handles missing Accessibility permission gracefully without c
     await new Promise(r => setTimeout(r, 20));
     watcher.stop();
 
-    assert.deepEqual(statuses, [{ trusted: false }]);
+    assert.deepEqual(statuses, [{ trusted: false, mode: 'none', screenRecording: false }]);
     assert.equal(dispatched.length, 0);
 });
 
